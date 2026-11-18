@@ -4,6 +4,7 @@ import '../models/jellyfin_models.dart';
 import '../providers/library_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/database_provider.dart';
+import '../providers/download_provider.dart';
 import '../theme/app_theme.dart';
 
 void showAddToPlaylistBottomSheet(BuildContext context, WidgetRef ref, JellyfinTrack track) {
@@ -83,6 +84,10 @@ void showAddToPlaylistBottomSheet(BuildContext context, WidgetRef ref, JellyfinT
                             final playlistService = ref.read(playlistServiceProvider);
                             final success = await playlistService.addTrackToPlaylist(playlist.id, track.id);
                             if (success) {
+                              // Downloads the track if the playlist is downloaded.
+                              await ref
+                                  .read(downloadProvider.notifier)
+                                  .onTrackAddedToPlaylist(playlist.id, track);
                               ref.invalidate(playlistsProvider);
                               ref.invalidate(playlistTracksProvider(playlist.id));
                               if (context.mounted) {

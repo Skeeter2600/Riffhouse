@@ -903,6 +903,10 @@ class _PlaylistSearchAndAddSectionState
                             if (success) {
                               ref.invalidate(playlistsProvider);
                               ref.invalidate(playlistTracksProvider(widget.playlistId));
+                              // Downloads the track if the playlist is downloaded.
+                              await ref
+                                  .read(downloadProvider.notifier)
+                                  .onTrackAddedToPlaylist(widget.playlistId, track);
                             }
                           },
                   ),

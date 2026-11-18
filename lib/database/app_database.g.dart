@@ -1874,6 +1874,266 @@ class LocalTracksCompanion extends UpdateCompanion<LocalTrack> {
   }
 }
 
+class $PendingChangesTable extends PendingChanges
+    with TableInfo<$PendingChangesTable, PendingChange> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PendingChangesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+      'kind', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _payloadJsonMeta =
+      const VerificationMeta('payloadJson');
+  @override
+  late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
+      'payload_json', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [id, kind, payloadJson, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pending_changes';
+  @override
+  VerificationContext validateIntegrity(Insertable<PendingChange> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+          _kindMeta, kind.isAcceptableOrUnknown(data['kind']!, _kindMeta));
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('payload_json')) {
+      context.handle(
+          _payloadJsonMeta,
+          payloadJson.isAcceptableOrUnknown(
+              data['payload_json']!, _payloadJsonMeta));
+    } else if (isInserting) {
+      context.missing(_payloadJsonMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  PendingChange map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PendingChange(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      kind: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}kind'])!,
+      payloadJson: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}payload_json'])!,
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $PendingChangesTable createAlias(String alias) {
+    return $PendingChangesTable(attachedDatabase, alias);
+  }
+}
+
+class PendingChange extends DataClass implements Insertable<PendingChange> {
+  final int id;
+  final String kind;
+  final String payloadJson;
+  final DateTime createdAt;
+  const PendingChange(
+      {required this.id,
+      required this.kind,
+      required this.payloadJson,
+      required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['kind'] = Variable<String>(kind);
+    map['payload_json'] = Variable<String>(payloadJson);
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  PendingChangesCompanion toCompanion(bool nullToAbsent) {
+    return PendingChangesCompanion(
+      id: Value(id),
+      kind: Value(kind),
+      payloadJson: Value(payloadJson),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory PendingChange.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PendingChange(
+      id: serializer.fromJson<int>(json['id']),
+      kind: serializer.fromJson<String>(json['kind']),
+      payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'kind': serializer.toJson<String>(kind),
+      'payloadJson': serializer.toJson<String>(payloadJson),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  PendingChange copyWith(
+          {int? id, String? kind, String? payloadJson, DateTime? createdAt}) =>
+      PendingChange(
+        id: id ?? this.id,
+        kind: kind ?? this.kind,
+        payloadJson: payloadJson ?? this.payloadJson,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  PendingChange copyWithCompanion(PendingChangesCompanion data) {
+    return PendingChange(
+      id: data.id.present ? data.id.value : this.id,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      payloadJson:
+          data.payloadJson.present ? data.payloadJson.value : this.payloadJson,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingChange(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, kind, payloadJson, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PendingChange &&
+          other.id == this.id &&
+          other.kind == this.kind &&
+          other.payloadJson == this.payloadJson &&
+          other.createdAt == this.createdAt);
+}
+
+class PendingChangesCompanion extends UpdateCompanion<PendingChange> {
+  final Value<int> id;
+  final Value<String> kind;
+  final Value<String> payloadJson;
+  final Value<DateTime> createdAt;
+  const PendingChangesCompanion({
+    this.id = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.payloadJson = const Value.absent(),
+    this.createdAt = const Value.absent(),
+  });
+  PendingChangesCompanion.insert({
+    this.id = const Value.absent(),
+    required String kind,
+    required String payloadJson,
+    required DateTime createdAt,
+  })  : kind = Value(kind),
+        payloadJson = Value(payloadJson),
+        createdAt = Value(createdAt);
+  static Insertable<PendingChange> custom({
+    Expression<int>? id,
+    Expression<String>? kind,
+    Expression<String>? payloadJson,
+    Expression<DateTime>? createdAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (kind != null) 'kind': kind,
+      if (payloadJson != null) 'payload_json': payloadJson,
+      if (createdAt != null) 'created_at': createdAt,
+    });
+  }
+
+  PendingChangesCompanion copyWith(
+      {Value<int>? id,
+      Value<String>? kind,
+      Value<String>? payloadJson,
+      Value<DateTime>? createdAt}) {
+    return PendingChangesCompanion(
+      id: id ?? this.id,
+      kind: kind ?? this.kind,
+      payloadJson: payloadJson ?? this.payloadJson,
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (payloadJson.present) {
+      map['payload_json'] = Variable<String>(payloadJson.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingChangesCompanion(')
+          ..write('id: $id, ')
+          ..write('kind: $kind, ')
+          ..write('payloadJson: $payloadJson, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -1883,6 +2143,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $LocalPlaylistsTable localPlaylists = $LocalPlaylistsTable(this);
   late final $ServerConfigsTable serverConfigs = $ServerConfigsTable(this);
   late final $LocalTracksTable localTracks = $LocalTracksTable(this);
+  late final $PendingChangesTable pendingChanges = $PendingChangesTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1892,7 +2153,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         playbackRecords,
         localPlaylists,
         serverConfigs,
-        localTracks
+        localTracks,
+        pendingChanges
       ];
 }
 
@@ -2850,6 +3112,159 @@ typedef $$LocalTracksTableProcessedTableManager = ProcessedTableManager<
     (LocalTrack, BaseReferences<_$AppDatabase, $LocalTracksTable, LocalTrack>),
     LocalTrack,
     PrefetchHooks Function()>;
+typedef $$PendingChangesTableCreateCompanionBuilder = PendingChangesCompanion
+    Function({
+  Value<int> id,
+  required String kind,
+  required String payloadJson,
+  required DateTime createdAt,
+});
+typedef $$PendingChangesTableUpdateCompanionBuilder = PendingChangesCompanion
+    Function({
+  Value<int> id,
+  Value<String> kind,
+  Value<String> payloadJson,
+  Value<DateTime> createdAt,
+});
+
+class $$PendingChangesTableFilterComposer
+    extends Composer<_$AppDatabase, $PendingChangesTable> {
+  $$PendingChangesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get payloadJson => $composableBuilder(
+      column: $table.payloadJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$PendingChangesTableOrderingComposer
+    extends Composer<_$AppDatabase, $PendingChangesTable> {
+  $$PendingChangesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+      column: $table.kind, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get payloadJson => $composableBuilder(
+      column: $table.payloadJson, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$PendingChangesTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PendingChangesTable> {
+  $$PendingChangesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get payloadJson => $composableBuilder(
+      column: $table.payloadJson, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$PendingChangesTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $PendingChangesTable,
+    PendingChange,
+    $$PendingChangesTableFilterComposer,
+    $$PendingChangesTableOrderingComposer,
+    $$PendingChangesTableAnnotationComposer,
+    $$PendingChangesTableCreateCompanionBuilder,
+    $$PendingChangesTableUpdateCompanionBuilder,
+    (
+      PendingChange,
+      BaseReferences<_$AppDatabase, $PendingChangesTable, PendingChange>
+    ),
+    PendingChange,
+    PrefetchHooks Function()> {
+  $$PendingChangesTableTableManager(
+      _$AppDatabase db, $PendingChangesTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PendingChangesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PendingChangesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PendingChangesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> kind = const Value.absent(),
+            Value<String> payloadJson = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+          }) =>
+              PendingChangesCompanion(
+            id: id,
+            kind: kind,
+            payloadJson: payloadJson,
+            createdAt: createdAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String kind,
+            required String payloadJson,
+            required DateTime createdAt,
+          }) =>
+              PendingChangesCompanion.insert(
+            id: id,
+            kind: kind,
+            payloadJson: payloadJson,
+            createdAt: createdAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$PendingChangesTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $PendingChangesTable,
+    PendingChange,
+    $$PendingChangesTableFilterComposer,
+    $$PendingChangesTableOrderingComposer,
+    $$PendingChangesTableAnnotationComposer,
+    $$PendingChangesTableCreateCompanionBuilder,
+    $$PendingChangesTableUpdateCompanionBuilder,
+    (
+      PendingChange,
+      BaseReferences<_$AppDatabase, $PendingChangesTable, PendingChange>
+    ),
+    PendingChange,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -2864,4 +3279,6 @@ class $AppDatabaseManager {
       $$ServerConfigsTableTableManager(_db, _db.serverConfigs);
   $$LocalTracksTableTableManager get localTracks =>
       $$LocalTracksTableTableManager(_db, _db.localTracks);
+  $$PendingChangesTableTableManager get pendingChanges =>
+      $$PendingChangesTableTableManager(_db, _db.pendingChanges);
 }

@@ -95,6 +95,21 @@ class DownloadRegistry {
     revision.value++;
   }
 
+  /// A playlist made offline got its server id: carries its stored list,
+  /// name and downloaded mark over. The caller has already moved the
+  /// `LocalPlaylists` row ([AppDatabase.renameLocalPlaylist]).
+  Future<void> replacePlaylistId(String oldId, String newId) async {
+    final list = _lists.remove(oldId);
+    final name = _names.remove(oldId);
+    if (list != null) _lists[newId] = list;
+    if (name != null) _names[newId] = name;
+    if (_playlists.contains(oldId)) {
+      await setSets(playlists: {..._playlists.where((id) => id != oldId), newId});
+    } else {
+      revision.value++;
+    }
+  }
+
   Set<String> get _wantedIds => {
         ..._pinned,
         for (final id in _playlists) ...playlistTrackIds(id),

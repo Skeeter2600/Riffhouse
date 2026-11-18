@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:drift/drift.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../database/app_database.dart';
 import '../models/daily_mix_config.dart';
 import '../models/jellyfin_models.dart';
 import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
+import '../offline/download_registry.dart';
+import '../offline/pending_change_sync.dart';
+import '../offline/playability.dart';
 import 'jellyfin_service.dart';
 import 'play_reporter.dart';
 import 'podcast_service.dart';
@@ -632,13 +636,33 @@ class PlaylistService {
   // Server playlist management
   // ---------------------------------------------------------------------------
 
+  bool get _offline => Playability.instance.offline;
+
   /// Creates a new playlist on the server and saves it locally.
   ///
-  /// Returns the new playlist's Jellyfin ID, or `null` on failure.
+  /// While the server is unreachable the playlist is made on this device
+  /// only, with a `local_` id, kept as a downloaded playlist and queued to be
+  /// created on the server later.
+  ///
+  /// Returns the new playlist's ID, or `null` on failure.
   Future<String?> createPlaylistOnServer(
     String name,
     List<String> trackIds,
   ) async {
+    if (_offline) {
+      final id = '${PendingChangeSync.localPrefix}${const Uuid().v4()}';
+      final registry = DownloadRegistry.instance;
+      await db.transaction(() async {
+        await registry.storePlaylistTrackIds(id, name, trackIds);
+        await db.addPendingChange(PendingChangeSync.createPlaylist,
+            {'localId': id, 'name': name, 'trackIds': trackIds});
+      });
+      await registry.pinTracks(trackIds);
+      await registry.setSets(
+          playlists: {...registry.downloadedPlaylistIds, id});
+      return id;
+    }
+
     final newId = await musicService.createPlaylist(name, trackIds);
     if (newId == null) return null;
 
@@ -654,50 +678,78 @@ class PlaylistService {
     return newId;
   }
 
-  /// Adds a track to a playlist on the server and updates local database cache.
+  /// Adds a track to a playlist on the server and updates the stored list.
+  ///
+  /// Offline, for a playlist that only exists on this device, or while
+  /// earlier edits of it still wait, the change is made locally and queued
+  /// (the track is pinned so it stays downloaded).
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {
-    final success = await musicService.addTrackToPlaylist(playlistId, trackId);
-    // Update local database cache
-    final existing = await db.getLocalPlaylist(playlistId);
-    if (existing != null) {
-      List<dynamic> ids = [];
-      try {
-        ids = jsonDecode(existing.trackIdsJson);
-      } catch (_) {}
-      if (!ids.contains(trackId)) {
-        ids.add(trackId);
-        await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
-          id: Value(existing.id),
-          jellyfinId: Value(existing.jellyfinId),
-          name: Value(existing.name),
-          trackIdsJson: Value(jsonEncode(ids)),
-          lastSyncedAt: Value(DateTime.now()),
-        ));
-      }
+    playlistId = PendingChangeSync.serverIdFor(playlistId);
+    if (await _queueEdit(PendingChangeSync.addTrack, playlistId, trackId)) {
+      await DownloadRegistry.instance.pinTracks([trackId]);
+      return true;
     }
+    final success = await musicService.addTrackToPlaylist(playlistId, trackId);
+    if (success) await _addToStoredList(playlistId, trackId);
     return success;
   }
 
-  /// Removes a track from a playlist on the server and updates local database cache.
+  /// Removes a track from a playlist on the server and updates the stored
+  /// list. Queued like [addTrackToPlaylist].
   Future<bool> removeTrackFromPlaylist(String playlistId, String trackId) async {
-    final success = await musicService.removeTrackFromPlaylist(playlistId, trackId);
-    // Update local database cache
-    final existing = await db.getLocalPlaylist(playlistId);
-    if (existing != null) {
-      List<dynamic> ids = [];
-      try {
-        ids = jsonDecode(existing.trackIdsJson);
-      } catch (_) {}
-      ids.remove(trackId);
-      await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
-        id: Value(existing.id),
-        jellyfinId: Value(existing.jellyfinId),
-        name: Value(existing.name),
-        trackIdsJson: Value(jsonEncode(ids)),
-        lastSyncedAt: Value(DateTime.now()),
-      ));
+    playlistId = PendingChangeSync.serverIdFor(playlistId);
+    if (await _queueEdit(PendingChangeSync.removeTrack, playlistId, trackId)) {
+      return true;
     }
+    final success =
+        await musicService.removeTrackFromPlaylist(playlistId, trackId);
+    if (success) await _removeFromStoredList(playlistId, trackId);
     return success;
+  }
+
+  /// Applies an edit locally and queues it, if it cannot be sent right now.
+  /// Edits of a playlist with queued changes are queued too, so the server
+  /// receives them in order. Returns whether it was queued.
+  Future<bool> _queueEdit(
+      String kind, String playlistId, String trackId) async {
+    final offline = _offline;
+    if (!offline &&
+        !playlistId.startsWith(PendingChangeSync.localPrefix) &&
+        !(await PendingChangeSync.pendingPlaylistIds(db))
+            .contains(playlistId)) {
+      return false;
+    }
+    await db.transaction(() async {
+      kind == PendingChangeSync.addTrack
+          ? await _addToStoredList(playlistId, trackId)
+          : await _removeFromStoredList(playlistId, trackId);
+      await db.addPendingChange(
+          kind, {'playlistId': playlistId, 'trackId': trackId});
+    });
+    if (!offline) unawaited(PendingChangeSync.flush(musicService, db));
+    return true;
+  }
+
+  Future<void> _addToStoredList(String playlistId, String trackId) =>
+      _editStoredList(
+          playlistId, (ids) => ids.contains(trackId) ? ids : [...ids, trackId]);
+
+  Future<void> _removeFromStoredList(String playlistId, String trackId) =>
+      _editStoredList(
+          playlistId, (ids) => ids.where((id) => id != trackId).toList());
+
+  /// Rewrites the stored track list of [playlistId], if it has one, through
+  /// the registry so downloads see the change at once.
+  Future<void> _editStoredList(
+      String playlistId, List<String> Function(List<String>) edit) async {
+    final existing = await db.getLocalPlaylist(playlistId);
+    if (existing == null) return;
+    List<String> ids = [];
+    try {
+      ids = List<String>.from(jsonDecode(existing.trackIdsJson) as List);
+    } catch (_) {}
+    await DownloadRegistry.instance
+        .storePlaylistTrackIds(playlistId, existing.name, edit(ids));
   }
 
   /// Deletes a playlist from the server and local database.

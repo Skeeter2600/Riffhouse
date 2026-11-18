@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -65,16 +66,32 @@ class LocalTracks extends Table {
   DateTimeColumn get dateCreated => dateTime().nullable()();
 }
 
+/// Playlist edits and likes made while the server was unreachable, waiting
+/// to be sent (oldest first) by `PendingChangeSync`.
+class PendingChanges extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get kind => text()();
+  TextColumn get payloadJson => text()();
+  DateTimeColumn get createdAt => dateTime()();
+}
+
 // ─── Database ─────────────────────────────────────────────────────────────────
 
-@DriftDatabase(tables: [CachedTracks, PlaybackRecords, LocalPlaylists, ServerConfigs, LocalTracks])
+@DriftDatabase(tables: [
+  CachedTracks,
+  PlaybackRecords,
+  LocalPlaylists,
+  ServerConfigs,
+  LocalTracks,
+  PendingChanges,
+])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -88,6 +105,10 @@ class AppDatabase extends _$AppDatabase {
           if (from < 3) {
             // Adds a column with a default; existing rows are untouched.
             await m.addColumn(serverConfigs, serverConfigs.serverType);
+          }
+          if (from < 4) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(pendingChanges);
           }
         },
       );
@@ -197,6 +218,36 @@ class AppDatabase extends _$AppDatabase {
   Future<int> deleteLocalPlaylist(String jellyfinId) =>
       (delete(localPlaylists)..where((t) => t.jellyfinId.equals(jellyfinId)))
           .go();
+
+  /// Moves the row of [oldId] to [newId] (a playlist made offline that now
+  /// exists on the server). A placeholder row a sync may already have made
+  /// for [newId] is replaced.
+  Future<void> renameLocalPlaylist(String oldId, String newId) =>
+      transaction(() async {
+        if (await getLocalPlaylist(oldId) == null) return;
+        await deleteLocalPlaylist(newId);
+        await (update(localPlaylists)..where((t) => t.jellyfinId.equals(oldId)))
+            .write(LocalPlaylistsCompanion(jellyfinId: Value(newId)));
+      });
+
+  // ── PendingChanges ──────────────────────────────────────────────────────────
+
+  Future<int> addPendingChange(String kind, Map<String, dynamic> payload) =>
+      into(pendingChanges).insert(PendingChangesCompanion.insert(
+        kind: kind,
+        payloadJson: jsonEncode(payload),
+        createdAt: DateTime.now(),
+      ));
+
+  Future<List<PendingChange>> getPendingChanges() =>
+      (select(pendingChanges)..orderBy([(t) => OrderingTerm.asc(t.id)])).get();
+
+  Future<void> deletePendingChange(int id) =>
+      (delete(pendingChanges)..where((t) => t.id.equals(id))).go();
+
+  Future<void> updatePendingPayload(int id, Map<String, dynamic> payload) =>
+      (update(pendingChanges)..where((t) => t.id.equals(id)))
+          .write(PendingChangesCompanion(payloadJson: Value(jsonEncode(payload))));
 
   // ── ServerConfig ─────────────────────────────────────────────────────────────
 

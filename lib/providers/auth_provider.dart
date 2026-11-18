@@ -10,6 +10,7 @@ import '../audio/queue_notifier.dart';
 import '../database/app_database.dart';
 import '../main.dart'; // Import to access global singletons
 import '../models/jellyfin_models.dart';
+import '../offline/pending_change_sync.dart';
 import '../services/cache_service.dart';
 import '../services/favorites_store.dart';
 import '../services/jellyfin_service.dart';
@@ -83,7 +84,9 @@ class AuthNotifier extends StateNotifier<JellyfinUser?> {
     if (status == SessionStatus.valid) {
       // Deliver plays that were made while the server was out of reach.
       unawaited(PlayReporter.flush(service));
-      unawaited(FavoritesStore.sync(service));
+      // Offline edits and likes go first, so the sync does not undo them.
+      unawaited(PendingChangeSync.flush(service, _ref.read(databaseProvider))
+          .then((_) => FavoritesStore.sync(service)));
     }
     if (status == SessionStatus.unauthorized &&
         identical(service, _musicService)) {
@@ -146,6 +149,7 @@ class AuthNotifier extends StateNotifier<JellyfinUser?> {
     state = user;
     unawaited(PlayReporter.flush(service));
     unawaited(FavoritesStore.load(service)
+        .then((_) => PendingChangeSync.flush(service, db))
         .then((_) => FavoritesStore.sync(service)));
     return null;
   }

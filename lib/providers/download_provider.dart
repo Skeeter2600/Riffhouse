@@ -12,6 +12,7 @@ import '../models/jellyfin_models.dart';
 import '../offline/app_image_cache.dart';
 import '../offline/connectivity_monitor.dart';
 import '../offline/download_registry.dart';
+import '../offline/pending_change_sync.dart';
 import '../services/music_service.dart';
 import '../utils/formatters.dart';
 import 'auth_provider.dart';
@@ -483,9 +484,12 @@ class DownloadNotifier extends Notifier<DownloadState> {
   Future<void> onTrackAddedToPlaylist(String playlistId, JellyfinTrack track) async {
     if (isPlaylistDownloaded(playlistId)) {
       final r = DownloadRegistry.instance;
-      await r.storePlaylistTrackIds(playlistId,
-          r.playlistName(playlistId) ?? playlistId,
-          [...r.playlistTrackIds(playlistId), track.id]);
+      // PlaylistService usually stored it already.
+      if (!r.playlistTrackIds(playlistId).contains(track.id)) {
+        await r.storePlaylistTrackIds(playlistId,
+            r.playlistName(playlistId) ?? playlistId,
+            [...r.playlistTrackIds(playlistId), track.id]);
+      }
       await _enqueue(track);
     }
   }
@@ -555,7 +559,15 @@ class DownloadNotifier extends Notifier<DownloadState> {
     final registry = DownloadRegistry.instance;
     final Set<String> pinnedTrackIds = {...state.pinnedTrackIds};
 
+    // Playlists made or edited offline whose changes are not on the server
+    // yet keep their stored list; the server's would be out of date.
+    final pending = await PendingChangeSync.pendingPlaylistIds(registry.db);
     for (final plId in state.downloadedPlaylistIds) {
+      if (pending.contains(plId) ||
+          plId.startsWith(PendingChangeSync.localPrefix)) {
+        pinnedTrackIds.addAll(registry.playlistTrackIds(plId));
+        continue;
+      }
       try {
         final plTracks =
             await service.getPlaylistTracks(plId, throwOnError: true);

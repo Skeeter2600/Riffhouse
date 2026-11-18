@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/app_database.dart';
 import '../models/jellyfin_models.dart';
+import '../offline/pending_change_sync.dart';
 import '../utils/log.dart';
 import 'music_service.dart';
 
@@ -20,6 +24,13 @@ class FavoritesStore {
 
   static final Set<String> _ids = {};
   static String? _owner;
+
+  /// Where likes made offline are queued; set by `main()`. Without it likes
+  /// always go straight to the server.
+  static AppDatabase? pendingDb;
+
+  /// Whether the server is unreachable; set by `main()`.
+  static bool Function() isOffline = () => false;
 
   /// Changes whenever a like is added, removed or re-read from the server.
   static final ValueNotifier<int> revision = ValueNotifier(0);
@@ -69,11 +80,18 @@ class FavoritesStore {
   }
 
   /// Replaces the local copy with what the server has. Does nothing if the
-  /// server cannot be reached.
+  /// server cannot be reached, or while likes made offline are still waiting
+  /// to be sent (they are sent first).
   static Future<void> sync(MusicService service) async {
     if (!service.isSignedIn) return;
     final owner = _ownerOf(service);
     if (_owner != owner) await load(service);
+
+    final db = pendingDb;
+    if (db != null && await PendingChangeSync.hasPendingFavorites(db)) {
+      await PendingChangeSync.flush(service, db);
+      if (await PendingChangeSync.hasPendingFavorites(db)) return;
+    }
 
     final remote = await service.getFavoriteTrackIds();
     if (remote == null || _owner != owner) return;
@@ -87,6 +105,9 @@ class FavoritesStore {
 
   /// Likes or unlikes [trackId]. The change shows at once and is undone if
   /// the server does not accept it. Returns whether it was saved.
+  ///
+  /// While the server is unreachable (or earlier offline likes still wait)
+  /// the change is kept on the device and queued for the server.
   static Future<bool> setFavorite(
     MusicService service,
     String trackId,
@@ -103,6 +124,17 @@ class FavoritesStore {
     }
 
     apply(favorite);
+    final db = pendingDb;
+    if (db != null) {
+      final offline = isOffline();
+      if (offline || await PendingChangeSync.hasPendingFavorites(db)) {
+        await db.addPendingChange(PendingChangeSync.favorite,
+            {'trackId': trackId, 'value': favorite});
+        await _persist();
+        if (!offline) unawaited(PendingChangeSync.flush(service, db));
+        return true;
+      }
+    }
     final saved = await service.setFavorite(trackId, favorite);
     if (_owner != owner) return saved;
     if (!saved) {

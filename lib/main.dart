@@ -10,6 +10,7 @@ import 'audio/queue_notifier.dart';
 import 'database/app_database.dart';
 import 'offline/connectivity_monitor.dart';
 import 'offline/download_registry.dart';
+import 'offline/pending_change_sync.dart';
 import 'providers/auth_provider.dart';
 import 'providers/database_provider.dart';
 import 'router/app_router.dart';
@@ -89,6 +90,20 @@ Future<void> main() async {
     internetAvailable: () =>
         ConnectivityMonitor.instance?.internetAvailable.value ?? true,
   );
+
+  // Likes and playlist edits made offline are queued and sent each time the
+  // server comes back.
+  FavoritesStore.pendingDb = db;
+  FavoritesStore.isOffline = () => Playability.instance.offline;
+  var wasReachable = monitor.serverReachable.value;
+  monitor.serverReachable.addListener(() {
+    final reachable = monitor.serverReachable.value;
+    if (reachable && !wasReachable) {
+      unawaited(
+          PendingChangeSync.flush(globalPlaylistService.musicService, db));
+    }
+    wasReachable = reachable;
+  });
 
   // 3. Register the audio handler with AudioService.
   globalAudioHandler = await AudioService.init(

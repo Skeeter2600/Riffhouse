@@ -13,6 +13,7 @@ import '../services/playlist_service.dart';
 import '../services/podcast_service.dart';
 import '../offline/offline_library.dart';
 import '../offline/download_registry.dart';
+import '../offline/pending_change_sync.dart';
 import '../offline/playability.dart';
 import 'auth_provider.dart';
 import 'database_provider.dart';
@@ -496,7 +497,9 @@ final artistTracksProvider =
 final playlistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>(
         (ref, playlistId) async {
-  if (ref.watch(playabilityProvider).offline) {
+  // A playlist made offline exists only here until it is sent.
+  if (ref.watch(playabilityProvider).offline ||
+      playlistId.startsWith(PendingChangeSync.localPrefix)) {
     final registry = ref.read(downloadRegistryProvider);
     final byId = {
       for (final t in await ref.read(downloadedTracksProvider.future)) t.id: t,
