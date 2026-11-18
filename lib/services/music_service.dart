@@ -145,6 +145,10 @@ abstract class MusicService {
   /// Whether [playlistId] exists on the server: false only when the server
   /// answered that it does not, null when that could not be found out.
   Future<bool?> playlistExists(String playlistId);
+
+  /// The ids of [playlistId]'s tracks, read live (never from the API cache),
+  /// or null if they could not be read.
+  Future<List<String>?> livePlaylistTrackIds(String playlistId);
   Future<bool> removeTrackFromPlaylist(String playlistId, String trackId);
   Future<bool> deletePlaylist(String playlistId);
 

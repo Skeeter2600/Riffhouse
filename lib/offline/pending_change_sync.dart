@@ -14,7 +14,7 @@ import 'download_registry.dart';
 /// stops halfway never sends a change twice. On the first failure it stops
 /// and the rest waits for the next flush. A refused change is kept, except a
 /// playlist edit when the session is valid and the server confirms the
-/// playlist no longer exists. Each row
+/// playlist is gone or already has the wanted outcome. Each row
 /// belongs to the account it was made in and is only sent to that account;
 /// rows of other accounts are left alone.
 class PendingChangeSync {
@@ -101,9 +101,11 @@ class PendingChangeSync {
         final ok = row.kind == addTrack
             ? await service.addTrackToPlaylist(playlistId, trackId)
             : await service.removeTrackFromPlaylist(playlistId, trackId);
-        if (!ok && !await _playlistGone(service, playlistId)) return false;
         if (!ok) {
-          logDebug('[PendingChangeSync] playlist $playlistId is gone; '
+          final settled = await _refusalSettled(
+              service, playlistId, trackId, row.kind == addTrack);
+          if (settled == null) return false;
+          logDebug('[PendingChangeSync] $settled; '
               'dropped ${row.kind} ${row.payloadJson}');
         }
         await db.deletePendingChange(row.id);
@@ -125,15 +127,22 @@ class PendingChangeSync {
   }
 
   /// Services answer false for any failure (timeouts, server errors, an
-  /// expired sign-in), so a refusal only means "gone" when the session is
-  /// valid and the server says the playlist does not exist.
-  static Future<bool> _playlistGone(
-      MusicService service, String playlistId) async {
+  /// expired sign-in), so a refused edit only counts as settled, with a
+  /// valid session, when the playlist is confirmed gone or the server's
+  /// live track list already shows the wanted outcome. Returns why it is
+  /// settled, or null to keep the row.
+  static Future<String?> _refusalSettled(MusicService service,
+      String playlistId, String trackId, bool add) async {
     try {
-      if (await service.checkSession() != SessionStatus.valid) return false;
-      return await service.playlistExists(playlistId) == false;
+      if (await service.checkSession() != SessionStatus.valid) return null;
+      final exists = await service.playlistExists(playlistId);
+      if (exists == false) return 'playlist $playlistId is gone';
+      if (exists != true) return null;
+      final ids = await service.livePlaylistTrackIds(playlistId);
+      if (ids == null || ids.contains(trackId) != add) return null;
+      return add ? 'track already in the playlist' : 'track already removed';
     } catch (_) {
-      return false;
+      return null;
     }
   }
 

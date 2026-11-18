@@ -700,6 +700,19 @@ class SubsonicService extends MusicService {
   }
 
   @override
+  Future<List<String>?> livePlaylistTrackIds(String playlistId) async {
+    try {
+      final body =
+          await _get('getPlaylist', params: {'id': playlistId}, live: true);
+      final playlist = body['playlist'];
+      if (playlist is! Map) return null;
+      return [for (final e in _list(playlist['entry'])) '${e['id']}'];
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {
     try {
       await _get(

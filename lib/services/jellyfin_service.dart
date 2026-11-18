@@ -771,6 +771,25 @@ class JellyfinService extends MusicService {
     }
   }
 
+  @override
+  Future<List<String>?> livePlaylistTrackIds(String playlistId) async {
+    try {
+      final response = await _dio.get(
+        'Playlists/$playlistId/Items',
+        queryParameters: {'UserId': userId},
+        options: _liveOptions,
+      );
+      final items = response.data?['Items'];
+      if (response.statusCode != 200 || items is! List) return null;
+      return [
+        for (final i in items)
+          if (i is Map && i['Id'] != null) '${i['Id']}',
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Adds a track to an existing playlist on the server.
   @override
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {

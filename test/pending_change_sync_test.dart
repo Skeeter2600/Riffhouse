@@ -58,6 +58,14 @@ class _FakeServer extends Fake implements MusicService {
     return exists(playlistId);
   }
 
+  /// Null (fetch failed) unless the playlist is in [serverPlaylists].
+  @override
+  Future<List<String>?> livePlaylistTrackIds(String playlistId) async {
+    calls.add('tracks:$playlistId');
+    final ids = serverPlaylists[playlistId];
+    return ids == null ? null : List.of(ids);
+  }
+
   @override
   Future<String?> createPlaylist(String name, List<String> trackIds) async {
     calls.add('create:$name:${trackIds.join(',')}');
@@ -331,9 +339,23 @@ void main() {
       expect(await pending(), hasLength(1));
     });
 
-    test('is kept when the playlist still exists', () async {
+    test('is kept when the playlist still exists without the track',
+        () async {
+      server.serverPlaylists['p1'] = ['t0'];
+      await PendingChangeSync.flush(server, db);
+      expect(server.calls, contains('tracks:p1'));
+      expect(await pending(), hasLength(1));
+    });
+
+    test('is kept when the playlist tracks cannot be read', () async {
       await PendingChangeSync.flush(server, db);
       expect(await pending(), hasLength(1));
+    });
+
+    test('is dropped when the track is already in the playlist', () async {
+      server.serverPlaylists['p1'] = ['t0', 't1'];
+      await PendingChangeSync.flush(server, db);
+      expect(await pending(), isEmpty);
     });
 
     test('is kept when it is unknown whether the playlist exists', () async {
@@ -356,6 +378,32 @@ void main() {
       await PendingChangeSync.flush(server, db);
       expect(server.calls.where((c) => c.startsWith('favorite')), isEmpty);
       expect(await pending(), hasLength(2));
+    });
+  });
+
+  group('a refused remove', () {
+    setUp(() async {
+      offline = true;
+      await playlists.removeTrackFromPlaylist('p2', 't3');
+      await FavoritesStore.setFavorite(server, 't4', true);
+      offline = false;
+      server.onRemove = (_, __) => false;
+    });
+
+    test('of a track no longer in the playlist is dropped and the flush '
+        'goes on', () async {
+      server.serverPlaylists['p2'] = ['t1'];
+      await PendingChangeSync.flush(server, db);
+      expect(server.calls.last, 'favorite:t4:true');
+      expect(await pending(), isEmpty);
+    });
+
+    test('of a track still in the playlist is kept and stops the flush',
+        () async {
+      server.serverPlaylists['p2'] = ['t1', 't3'];
+      await PendingChangeSync.flush(server, db);
+      expect(server.calls.where((c) => c.startsWith('favorite')), isEmpty);
+      expect((await pending()).map((p) => p[0]), ['removeTrack', 'favorite']);
     });
   });
 
