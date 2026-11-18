@@ -1,0 +1,110 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+/// Watches whether the music server and the internet can be reached.
+///
+/// The app is "offline" when the server is unreachable. A server that is
+/// reachable is only marked unreachable after two failed probes in a row, so
+/// one dropped request does not flip the whole app; one success brings it back.
+class ConnectivityMonitor {
+  /// The monitor created by `main()`; null before it exists (and in tests).
+  static ConnectivityMonitor? instance;
+
+  final Future<bool> Function() _probeServer;
+  final Future<bool> Function() _checkInternet;
+  final Stream<bool> _internetChanges;
+  final Duration onlineInterval;
+  final Duration offlineInterval;
+  final Duration confirmDelay;
+
+  final ValueNotifier<bool> serverReachable = ValueNotifier(true);
+  final ValueNotifier<bool> internetAvailable = ValueNotifier(true);
+
+  Timer? _timer;
+  StreamSubscription<bool>? _subscription;
+  bool _probing = false;
+  bool _disposed = false;
+
+  ConnectivityMonitor({
+    required Future<bool> Function() probeServer,
+    required Future<bool> Function() checkInternet,
+    required Stream<bool> internetChanges,
+    this.onlineInterval = const Duration(seconds: 60),
+    this.offlineInterval = const Duration(seconds: 15),
+    this.confirmDelay = const Duration(seconds: 3),
+  })  : _probeServer = probeServer,
+        _checkInternet = checkInternet,
+        _internetChanges = internetChanges;
+
+  /// Probes once (setting the state directly from that single result), then
+  /// starts the periodic probes and listens for internet changes.
+  Future<void> start() async {
+    try {
+      internetAvailable.value = await _checkInternet();
+    } catch (_) {
+      // Keep the optimistic default.
+    }
+    _probing = true;
+    try {
+      final ok = await _safeProbe();
+      if (_disposed) return;
+      serverReachable.value = ok;
+    } finally {
+      _probing = false;
+    }
+    _subscription = _internetChanges.listen((available) {
+      internetAvailable.value = available;
+      probeNow();
+    });
+    _schedule();
+  }
+
+  Future<bool> _safeProbe() async {
+    try {
+      return await _probeServer();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _schedule() {
+    _timer?.cancel();
+    if (_disposed) return;
+    _timer = Timer(
+      serverReachable.value ? onlineInterval : offlineInterval,
+      probeNow,
+    );
+  }
+
+  /// Probes the server now. Does nothing if a probe is already running.
+  Future<void> probeNow() async {
+    if (_probing || _disposed) return;
+    _probing = true;
+    try {
+      var ok = await _safeProbe();
+      if (!ok && serverReachable.value) {
+        // Only go offline after a second failure.
+        await Future<void>.delayed(confirmDelay);
+        if (_disposed) return;
+        ok = await _safeProbe();
+      }
+      if (_disposed) return;
+      serverReachable.value = ok;
+    } finally {
+      _probing = false;
+    }
+    _schedule();
+  }
+
+  /// Called when a request failed in a way that suggests the server is down.
+  void reportRequestFailure() => unawaited(probeNow());
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _subscription?.cancel();
+    serverReachable.dispose();
+    internetAvailable.dispose();
+  }
+}

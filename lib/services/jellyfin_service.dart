@@ -171,6 +171,27 @@ class JellyfinService extends MusicService {
   /// rejection counts as [SessionStatus.unauthorized]; being offline must
   /// never sign the user out.
   @override
+  Future<bool> isReachable() async {
+    try {
+      final response = await _dio
+          .get(
+            'System/Info/Public',
+            options: Options(
+              receiveTimeout: const Duration(seconds: 5),
+              extra: const {OfflineCacheInterceptor.skip: true},
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      final data = response.data;
+      return response.statusCode == 200 &&
+          data is Map &&
+          '${data['Id'] ?? ''}'.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<SessionStatus> checkSession() async {
     try {
       final response = await _dio.get(

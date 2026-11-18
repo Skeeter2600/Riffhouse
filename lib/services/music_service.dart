@@ -91,6 +91,10 @@ abstract class MusicService {
   /// never sign the user out.
   Future<SessionStatus> checkSession();
 
+  /// Whether the server itself answers, within 5 seconds and never from the
+  /// API cache. A proxy's error page or a timeout counts as unreachable.
+  Future<bool> isReachable();
+
   // ---- Library -------------------------------------------------------------
 
   /// Fetches every track in the library.

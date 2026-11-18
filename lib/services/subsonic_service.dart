@@ -288,6 +288,19 @@ class SubsonicService extends MusicService {
   // ---------------------------------------------------------------------------
 
   @override
+  Future<bool> isReachable() async {
+    try {
+      await _get('ping', live: true).timeout(const Duration(seconds: 5));
+      return true;
+    } on SubsonicError {
+      // A failure answer (e.g. bad credentials) still came from the server.
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<SessionStatus> checkSession() async {
     try {
       await _get('ping', live: true);

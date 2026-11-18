@@ -6,6 +6,8 @@ import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../offline/connectivity_monitor.dart';
+
 /// Keeps the last good answer to every library request on disk and serves it
 /// when the server cannot be reached, so albums, artists and playlists stay
 /// browsable offline.
@@ -103,6 +105,12 @@ class OfflineCacheInterceptor extends Interceptor {
     }
   }
 
+  /// A reverse proxy answering for a server that is down.
+  static bool _isProxyError(DioException error) {
+    final status = error.response?.statusCode;
+    return status == 502 || status == 503 || status == 504;
+  }
+
   @override
   Future<void> onRequest(
     RequestOptions options,
@@ -111,7 +119,10 @@ class OfflineCacheInterceptor extends Interceptor {
     final until = _unreachableUntil;
     if (until != null && DateTime.now().isBefore(until) && _eligible(options)) {
       final cached = await _cached(options);
-      if (cached != null) return handler.resolve(cached);
+      if (cached != null) {
+        ConnectivityMonitor.instance?.reportRequestFailure();
+        return handler.resolve(cached);
+      }
     }
     handler.next(options);
   }
@@ -140,7 +151,16 @@ class OfflineCacheInterceptor extends Interceptor {
       _unreachableUntil = DateTime.now().add(_unreachableWindow);
       if (_eligible(err.requestOptions)) {
         final cached = await _cached(err.requestOptions);
-        if (cached != null) return handler.resolve(cached);
+        if (cached != null) {
+          ConnectivityMonitor.instance?.reportRequestFailure();
+          return handler.resolve(cached);
+        }
+      }
+    } else if (_isProxyError(err) && _eligible(err.requestOptions)) {
+      final cached = await _cached(err.requestOptions);
+      if (cached != null) {
+        ConnectivityMonitor.instance?.reportRequestFailure();
+        return handler.resolve(cached);
       }
     }
     handler.next(err);

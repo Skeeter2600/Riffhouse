@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:audio_service/audio_service.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'audio/audio_handler.dart';
 import 'audio/queue_notifier.dart';
 import 'database/app_database.dart';
+import 'offline/connectivity_monitor.dart';
 import 'providers/auth_provider.dart';
 import 'providers/database_provider.dart';
 import 'router/app_router.dart';
@@ -55,6 +57,27 @@ Future<void> main() async {
         );
   globalPlaylistService = PlaylistService(db, initialService);
   await FavoritesStore.load(initialService);
+
+  // Track whether the server and the internet can be reached. The signed-out
+  // stub points at localhost, so it counts as reachable.
+  final connectivity = Connectivity();
+  bool hasInternet(List<ConnectivityResult> results) =>
+      results.any((r) => r != ConnectivityResult.none);
+  final monitor = ConnectivityMonitor(
+    probeServer: () async {
+      final service = globalPlaylistService.musicService;
+      return !service.isSignedIn || await service.isReachable();
+    },
+    checkInternet: () async =>
+        hasInternet(await connectivity.checkConnectivity()),
+    internetChanges: connectivity.onConnectivityChanged.map(hasInternet),
+  );
+  ConnectivityMonitor.instance = monitor;
+  try {
+    await monitor.start().timeout(const Duration(seconds: 6));
+  } on TimeoutException {
+    // Start-up must not wait on a slow server; the periodic probe carries on.
+  }
 
   // 3. Register the audio handler with AudioService.
   globalAudioHandler = await AudioService.init(
