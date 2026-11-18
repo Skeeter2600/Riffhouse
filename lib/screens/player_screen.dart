@@ -14,6 +14,7 @@ import '../widgets/add_to_playlist_sheet.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/offline_badge.dart';
 import '../utils/formatters.dart';
 import '../services/favorites_store.dart';
 
@@ -150,6 +151,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           ),
                         ),
                       ),
+                      const OfflineBadge(),
                       IconButton(
                         icon: const Icon(Icons.queue_music_rounded,
                             color: AppColors.textPrimary),

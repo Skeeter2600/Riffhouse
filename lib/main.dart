@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:audio_service/audio_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'offline/playability.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -81,6 +82,16 @@ Future<void> main() async {
   } on TimeoutException {
     // Start-up must not wait on a slow server; the periodic probe carries on.
   }
+
+  Playability.instance = Playability(
+    serverReachable: () =>
+        ConnectivityMonitor.instance?.serverReachable.value ?? true,
+    internetAvailable: () =>
+        ConnectivityMonitor.instance?.internetAvailable.value ?? true,
+    isTrackDownloaded: DownloadRegistry.instance.isTrackDownloaded,
+    // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
+    isEpisodeDownloaded: (_) => false,
+  );
 
   // 3. Register the audio handler with AudioService.
   globalAudioHandler = await AudioService.init(

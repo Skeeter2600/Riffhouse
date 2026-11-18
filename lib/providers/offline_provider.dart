@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../offline/connectivity_monitor.dart';
+import '../offline/download_registry.dart';
+import '../offline/playability.dart';
 
 class OfflineStatus {
   final bool serverReachable;
@@ -38,3 +40,27 @@ class OfflineStatusNotifier extends Notifier<OfflineStatus> {
 final offlineStatusProvider =
     NotifierProvider<OfflineStatusNotifier, OfflineStatus>(
         OfflineStatusNotifier.new);
+
+/// Bumps whenever the set of downloaded tracks changes. Read lazily so tests
+/// can override it without a [DownloadRegistry].
+final downloadRegistryRevisionProvider = Provider<int>((ref) {
+  final revision = DownloadRegistry.instance.revision;
+  void bump() => ref.invalidateSelf();
+  revision.addListener(bump);
+  ref.onDispose(() => revision.removeListener(bump));
+  return revision.value;
+});
+
+/// A [Playability] that rebuilds its dependants when connectivity or the
+/// downloaded set changes.
+final playabilityProvider = Provider<Playability>((ref) {
+  final status = ref.watch(offlineStatusProvider);
+  ref.watch(downloadRegistryRevisionProvider);
+  return Playability(
+    serverReachable: () => status.serverReachable,
+    internetAvailable: () => status.internetAvailable,
+    isTrackDownloaded: (id) => DownloadRegistry.instance.isTrackDownloaded(id),
+    // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
+    isEpisodeDownloaded: (_) => false,
+  );
+});

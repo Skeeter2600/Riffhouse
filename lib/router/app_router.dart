@@ -24,6 +24,7 @@ import '../providers/library_provider.dart';
 import '../providers/update_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/offline_badge.dart';
 import '../widgets/update_dialog.dart';
 
 // ---------------------------------------------------------------------------
@@ -69,7 +70,20 @@ class _ShellScaffoldState extends ConsumerState<_ShellScaffold> {
       },
       child: Scaffold(
         backgroundColor: AppColors.background,
-        body: widget.navigationShell,
+        body: Stack(
+          children: [
+            widget.navigationShell,
+            const SafeArea(
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 4, right: 8),
+                  child: OfflineBadge(),
+                ),
+              ),
+            ),
+          ],
+        ),
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
