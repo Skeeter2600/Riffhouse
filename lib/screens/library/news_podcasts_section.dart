@@ -144,6 +144,8 @@ class _PodcastHomeCard extends StatelessWidget {
             // Background artwork
             CachedNetworkImage(
               imageUrl: episode.imageUrl,
+              cacheManager: AppImageCache.manager,
+              cacheKey: AppImageCache.keyFor(episode.imageUrl),
               fit: BoxFit.cover,
               placeholder: (_, __) => Container(color: AppColors.surfaceVariant),
               errorWidget: (_, __, ___) => Container(

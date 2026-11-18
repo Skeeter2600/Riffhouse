@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -53,6 +54,8 @@ class ArtistDetailScreen extends ConsumerWidget {
                   background: imageUrl != null
                       ? CachedNetworkImage(
                           imageUrl: imageUrl,
+                          cacheManager: AppImageCache.manager,
+                          cacheKey: AppImageCache.keyFor(imageUrl),
                           fit: BoxFit.cover,
                           errorWidget: (_, __, ___) =>
                               _gradientBg(artist.name),
@@ -294,6 +297,8 @@ class _TopTrackTile extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) => const ArtPlaceholder(),
                 )

@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -137,6 +138,8 @@ class MiniPlayer extends ConsumerWidget {
     if (url != null && url.isNotEmpty) {
       return CachedNetworkImage(
         imageUrl: url,
+        cacheManager: AppImageCache.manager,
+        cacheKey: AppImageCache.keyFor(url),
         fit: BoxFit.cover,
         placeholder: (_, __) => const ArtPlaceholder(size: 20),
         errorWidget: (_, __, ___) => const ArtPlaceholder(size: 20),

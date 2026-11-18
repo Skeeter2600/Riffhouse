@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/podcast_episode.dart';
@@ -432,6 +433,8 @@ class _HorizontalSubscriptionCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(16),
               child: CachedNetworkImage(
                 imageUrl: feed.imageUrl,
+                cacheManager: AppImageCache.manager,
+                cacheKey: AppImageCache.keyFor(feed.imageUrl),
                 width: 80,
                 height: 80,
                 fit: BoxFit.cover,
@@ -523,6 +526,8 @@ class _EpisodeCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                   child: CachedNetworkImage(
                     imageUrl: episode.imageUrl,
+                    cacheManager: AppImageCache.manager,
+                    cacheKey: AppImageCache.keyFor(episode.imageUrl),
                     width: 70,
                     height: 70,
                     fit: BoxFit.cover,

@@ -10,7 +10,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:dio/dio.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import '../offline/app_image_cache.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1363,7 +1363,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
     try {
       // First try to check the mobile view's CachedNetworkImage cache!
-      final fileInfo = await DefaultCacheManager().getFileFromCache(remoteUrl);
+      final fileInfo = await AppImageCache.manager.getFileFromCache(AppImageCache.keyFor(remoteUrl));
       if (fileInfo != null && await fileInfo.file.exists()) {
         _artCache[remoteUrl] = fileInfo.file.path;
         if (_queue.isNotEmpty &&
@@ -1899,7 +1899,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     unawaited(() async {
       try {
         // Try to load the file from the mobile view's cache manager first!
-        final fileInfo = await DefaultCacheManager().getFileFromCache(remoteUrl);
+        final fileInfo = await AppImageCache.manager.getFileFromCache(AppImageCache.keyFor(remoteUrl));
         if (fileInfo != null && await fileInfo.file.exists()) {
           _artCache[remoteUrl] = fileInfo.file.path;
           _pendingDownloads.remove(remoteUrl);

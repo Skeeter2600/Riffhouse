@@ -137,6 +137,8 @@ class _NewForYouSection extends ConsumerWidget {
                                   if (imageUrl != null)
                                     CachedNetworkImage(
                                       imageUrl: imageUrl,
+                                      cacheManager: AppImageCache.manager,
+                                      cacheKey: AppImageCache.keyFor(imageUrl),
                                       fit: BoxFit.cover,
                                       placeholder: (_, __) => _albumPlaceholder(),
                                       errorWidget: (_, __, ___) => _albumPlaceholder(),

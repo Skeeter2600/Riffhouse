@@ -8,6 +8,7 @@ import 'audio/audio_handler.dart';
 import 'audio/queue_notifier.dart';
 import 'database/app_database.dart';
 import 'offline/connectivity_monitor.dart';
+import 'offline/download_registry.dart';
 import 'providers/auth_provider.dart';
 import 'providers/database_provider.dart';
 import 'router/app_router.dart';
@@ -37,6 +38,8 @@ Future<void> main() async {
   // 2. Bootstrap minimal services needed by the audio handler at startup.
   globalCacheService = CacheService(db);
   await globalCacheService.init();
+  DownloadRegistry.instance = DownloadRegistry(db, globalCacheService);
+  await DownloadRegistry.instance.load();
   
   // Restore the saved sign-in up front, so the audio handler (which Android
   // Auto can start without the UI) and the first frame both have it.

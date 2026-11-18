@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -94,6 +95,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             Positioned.fill(
               child: CachedNetworkImage(
                 imageUrl: artUrl,
+                cacheManager: AppImageCache.manager,
+                cacheKey: AppImageCache.keyFor(artUrl),
                 fit: BoxFit.cover,
                 errorWidget: (_, __, ___) =>
                     Container(color: AppColors.background),
@@ -183,6 +186,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                           child: artUrl != null
                               ? CachedNetworkImage(
                                   imageUrl: artUrl,
+                                  cacheManager: AppImageCache.manager,
+                                  cacheKey: AppImageCache.keyFor(artUrl),
                                   fit: BoxFit.cover,
                                   placeholder: (_, __) => Container(
                                       color: AppColors.card,

@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -82,6 +83,8 @@ class PlaylistDetailScreen extends ConsumerWidget {
                       child: imageUrl != null
                         ? CachedNetworkImage(
                             imageUrl: imageUrl,
+                            cacheManager: AppImageCache.manager,
+                            cacheKey: AppImageCache.keyFor(imageUrl),
                             fit: BoxFit.cover,
                             errorWidget: (_, __, ___) =>
                                 Container(color: AppColors.card),
@@ -346,7 +349,7 @@ class PlaylistDetailScreen extends ConsumerWidget {
                             if (enable) {
                               await ref
                                   .read(downloadProvider.notifier)
-                                  .downloadPlaylist(playlist.id, tracks);
+                                  .downloadPlaylist(playlist.id, playlist.name, tracks);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -572,6 +575,8 @@ class _TrackItem extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) => const ArtPlaceholder(),
                 )
@@ -856,6 +861,8 @@ class _PlaylistSearchAndAddSectionState
                       child: imageUrl != null
                           ? CachedNetworkImage(
                               imageUrl: imageUrl,
+                              cacheManager: AppImageCache.manager,
+                              cacheKey: AppImageCache.keyFor(imageUrl),
                               fit: BoxFit.cover,
                               errorWidget: (_, __, ___) => const ArtPlaceholder(size: 20),
                               placeholder: (_, __) => const ArtPlaceholder(size: 20),

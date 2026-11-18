@@ -256,7 +256,7 @@ class _RecentCard extends StatelessWidget {
                           ? item.id
                           : null,
                       child: imageUrl != null
-                          ? CachedNetworkImage(imageUrl: imageUrl, fit: BoxFit.cover,
+                          ? CachedNetworkImage(imageUrl: imageUrl, cacheManager: AppImageCache.manager, cacheKey: AppImageCache.keyFor(imageUrl), fit: BoxFit.cover,
                               placeholder: (_, __) => _placeholder(),
                               errorWidget: (_, __, ___) => _placeholder())
                           : _placeholder(),

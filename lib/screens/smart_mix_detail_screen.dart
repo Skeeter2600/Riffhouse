@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -263,6 +264,8 @@ class SmartMixDetailScreen extends ConsumerWidget {
                                 child: imageUrl != null
                                     ? CachedNetworkImage(
                                         imageUrl: imageUrl,
+                                        cacheManager: AppImageCache.manager,
+                                        cacheKey: AppImageCache.keyFor(imageUrl),
                                         fit: BoxFit.cover,
                                         placeholder: (_, __) => Container(color: AppColors.surfaceVariant),
                                         errorWidget: (_, __, ___) => Container(color: AppColors.surfaceVariant),

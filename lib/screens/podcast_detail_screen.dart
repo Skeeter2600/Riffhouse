@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/podcast_episode.dart';
@@ -140,6 +141,8 @@ class _PodcastDetailScreenState extends ConsumerState<PodcastDetailScreen> {
                                 borderRadius: BorderRadius.circular(16),
                                 child: CachedNetworkImage(
                                   imageUrl: feed.imageUrl,
+                                  cacheManager: AppImageCache.manager,
+                                  cacheKey: AppImageCache.keyFor(feed.imageUrl),
                                   width: 110,
                                   height: 110,
                                   fit: BoxFit.cover,
