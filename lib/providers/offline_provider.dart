@@ -41,6 +41,10 @@ final offlineStatusProvider =
     NotifierProvider<OfflineStatusNotifier, OfflineStatus>(
         OfflineStatusNotifier.new);
 
+/// The download registry, as a provider so tests can substitute it.
+final downloadRegistryProvider =
+    Provider<DownloadRegistry>((ref) => DownloadRegistry.instance);
+
 /// Bumps whenever the set of downloaded tracks changes. Read lazily so tests
 /// can override it without a [DownloadRegistry].
 final downloadRegistryRevisionProvider = Provider<int>((ref) {

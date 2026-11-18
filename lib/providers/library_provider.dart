@@ -11,8 +11,10 @@ import '../models/jellyfin_models.dart';
 import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
 import '../services/podcast_service.dart';
+import '../offline/offline_library.dart';
 import 'auth_provider.dart';
 import 'database_provider.dart';
+import 'offline_provider.dart';
 import 'podcast_provider.dart';
 import '../audio/queue_notifier.dart';
 import '../utils/log.dart';
@@ -258,12 +260,21 @@ final tracksProvider =
 class AlbumsNotifier extends AsyncNotifier<List<JellyfinAlbum>> {
   @override
   Future<List<JellyfinAlbum>> build() async {
+    final offline = ref.watch(playabilityProvider).offline;
+    if (offline) return _fromDownloads();
     final service = ref.watch(musicServiceProvider);
     if (service == null) return [];
     return service.getAlbums();
   }
 
+  Future<List<JellyfinAlbum>> _fromDownloads() async => albumsFromTracks(
+      await ref.read(downloadRegistryProvider).downloadedTracks());
+
   Future<void> refresh() async {
+    if (ref.read(playabilityProvider).offline) {
+      state = AsyncData(await _fromDownloads());
+      return;
+    }
     final service = ref.read(musicServiceProvider);
     // Do not wipe state if service is not yet available.
     if (service == null) return;
@@ -283,12 +294,21 @@ final albumsProvider =
 class ArtistsNotifier extends AsyncNotifier<List<JellyfinArtist>> {
   @override
   Future<List<JellyfinArtist>> build() async {
+    final offline = ref.watch(playabilityProvider).offline;
+    if (offline) return _fromDownloads();
     final service = ref.watch(musicServiceProvider);
     if (service == null) return [];
     return service.getArtists();
   }
 
+  Future<List<JellyfinArtist>> _fromDownloads() async => artistsFromTracks(
+      await ref.read(downloadRegistryProvider).downloadedTracks());
+
   Future<void> refresh() async {
+    if (ref.read(playabilityProvider).offline) {
+      state = AsyncData(await _fromDownloads());
+      return;
+    }
     final service = ref.read(musicServiceProvider);
     // Do not wipe state if service is not yet available.
     if (service == null) return;
@@ -308,8 +328,10 @@ final artistsProvider =
 class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
   @override
   Future<List<JellyfinPlaylist>> build() async {
+    final offline = ref.watch(playabilityProvider).offline;
     final service = ref.watch(musicServiceProvider);
     final db = ref.watch(databaseProvider);
+    if (offline) return _fromDownloads();
 
     if (service == null) {
       final local = await db.getAllLocalPlaylists();
@@ -363,7 +385,17 @@ class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
     return [];
   }
 
+  Future<List<JellyfinPlaylist>> _fromDownloads() async {
+    final rows = await ref.read(databaseProvider).getAllLocalPlaylists();
+    final registry = ref.read(downloadRegistryProvider);
+    return playlistsFromRegistry(rows, registry.isTrackDownloaded);
+  }
+
   Future<void> refresh() async {
+    if (ref.read(playabilityProvider).offline) {
+      state = AsyncData(await _fromDownloads());
+      return;
+    }
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
       final service = ref.read(musicServiceProvider);
@@ -410,6 +442,12 @@ final playlistsProvider =
 
 final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
     (ref, albumId) async {
+  if (ref.watch(playabilityProvider).offline) {
+    final downloaded =
+        await ref.read(downloadRegistryProvider).downloadedTracks();
+    return List<JellyfinTrack>.unmodifiable(
+        downloaded.where((t) => t.albumId == albumId));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getAlbumTracks(albumId);
@@ -428,6 +466,11 @@ final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
 
 final artistAlbumsProvider =
     FutureProvider.family<List<JellyfinAlbum>, String>((ref, artistId) async {
+  if (ref.watch(playabilityProvider).offline) {
+    final downloaded =
+        await ref.read(downloadRegistryProvider).downloadedTracks();
+    return albumsFromTracks(tracksForArtist(artistId, downloaded));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   return service.getArtistAlbums(artistId);
@@ -435,6 +478,12 @@ final artistAlbumsProvider =
 
 final artistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>((ref, artistId) async {
+  if (ref.watch(playabilityProvider).offline) {
+    final downloaded =
+        await ref.read(downloadRegistryProvider).downloadedTracks();
+    return List<JellyfinTrack>.unmodifiable(
+        tracksForArtist(artistId, downloaded));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getArtistTracks(artistId);
@@ -448,6 +497,16 @@ final artistTracksProvider =
 final playlistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>(
         (ref, playlistId) async {
+  if (ref.watch(playabilityProvider).offline) {
+    final registry = ref.read(downloadRegistryProvider);
+    final byId = {
+      for (final t in await registry.downloadedTracks()) t.id: t,
+    };
+    return List<JellyfinTrack>.unmodifiable([
+      for (final id in registry.playlistTrackIds(playlistId))
+        if (byId[id] != null) byId[id]!,
+    ]);
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getPlaylistTracks(playlistId);
