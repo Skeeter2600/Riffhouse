@@ -1,5 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:riffhouse/database/app_database.dart';
+import 'package:riffhouse/offline/podcast_download_store.dart';
+import 'package:riffhouse/services/cache_service.dart';
 import 'package:riffhouse/providers/library_provider.dart';
 import 'package:riffhouse/providers/offline_provider.dart';
 import 'package:riffhouse/providers/podcast_provider.dart';
@@ -55,6 +59,13 @@ class _LibraryTracks extends TracksNotifier {
 }
 
 void main() {
+  setUp(() {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    PodcastDownloadStore.instance =
+        PodcastDownloadStore(db, CacheService(db));
+  });
+
   final tracks = [
     t('Hello', artist: 'Adele', albumId: 'a1', album: '25'),
     t('Other', artist: 'Bob', albumId: 'a2', album: 'Blue Album'),

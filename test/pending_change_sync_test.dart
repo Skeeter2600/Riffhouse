@@ -196,7 +196,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('migration from v3 keeps existing rows and adds PendingChanges',
+  test('migration from v3 keeps existing rows and adds the new tables',
       () async {
     // A second, separate in-memory database next to the one from setUp.
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
@@ -238,7 +238,26 @@ void main() {
         .customSelect('PRAGMA user_version')
         .map((r) => r.data.values.first)
         .getSingle();
-    expect(version, 4);
+    expect(version, 5);
+
+    // So does the podcast download table.
+    expect(await old.getAllDownloadedEpisodes(), isEmpty);
+    await old.upsertDownloadedEpisode(DownloadedEpisodesCompanion.insert(
+      guid: 'g1',
+      feedId: 'f',
+      title: 'T',
+      description: '',
+      streamUrl: 'http://x/e.mp3',
+      imageUrl: '',
+      podcastTitle: 'P',
+      podcastPublisher: 'Pub',
+      pubDate: DateTime(2026),
+      durationMs: 1,
+      downloadedAt: DateTime(2026),
+    ));
+    expect((await old.getAllDownloadedEpisodes()).single.guid, 'g1');
+    // ...and nothing from the old tables was touched by creating it.
+    expect(await old.getAllPlaybackRecords(), hasLength(2));
   });
 
   test('offline create, add, remove are applied locally and queued in order',

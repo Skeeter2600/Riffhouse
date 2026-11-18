@@ -8,6 +8,7 @@ import 'library_provider.dart';
 import 'podcast_provider.dart';
 import '../offline/download_registry.dart';
 import '../offline/playability.dart';
+import '../offline/podcast_download_store.dart';
 
 class OfflineStatus {
   final bool serverReachable;
@@ -60,6 +61,15 @@ final downloadRegistryRevisionProvider = Provider<int>((ref) {
   return revision.value;
 });
 
+/// Bumps whenever the set of downloaded podcast episodes changes.
+final podcastDownloadRevisionProvider = Provider<int>((ref) {
+  final revision = PodcastDownloadStore.instance.revision;
+  void bump() => ref.invalidateSelf();
+  revision.addListener(bump);
+  ref.onDispose(() => revision.removeListener(bump));
+  return revision.value;
+});
+
 /// Tracks the user downloaded, refreshed when connectivity or the downloaded
 /// set changes. Shared by the offline library lists.
 final downloadedTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
@@ -72,6 +82,7 @@ final downloadedTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
 final playabilityProvider = Provider<Playability>((ref) {
   final status = ref.watch(offlineStatusProvider);
   ref.watch(downloadRegistryRevisionProvider);
+  ref.watch(podcastDownloadRevisionProvider);
   return buildPlayability(
     serverReachable: () => status.serverReachable,
     internetAvailable: () => status.internetAvailable,
@@ -82,6 +93,7 @@ final playabilityProvider = Provider<Playability>((ref) {
 final offlineSearchProvider =
     FutureProvider.autoDispose.family<OfflineSearchResult, String>((ref, query) async {
   final status = ref.watch(offlineStatusProvider);
+  ref.watch(podcastDownloadRevisionProvider);
   final tracks = await ref.watch(downloadedTracksProvider.future);
   final playlists = await ref.watch(playlistsProvider.future);
   final episodes = status.internetAvailable
@@ -91,6 +103,7 @@ final offlineSearchProvider =
     downloadedTracks: tracks,
     offlinePlaylists: playlists,
     loadedFeedEpisodes: episodes,
+    downloadedEpisodes: PodcastDownloadStore.instance.all,
     internetAvailable: status.internetAvailable,
   );
   return searchOffline(query,

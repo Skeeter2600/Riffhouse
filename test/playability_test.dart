@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:riffhouse/database/app_database.dart';
+import 'package:riffhouse/offline/podcast_download_store.dart';
+import 'package:riffhouse/services/cache_service.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
 import 'package:riffhouse/offline/playability.dart';
 import 'package:riffhouse/providers/offline_provider.dart';
@@ -39,6 +43,13 @@ class _FixedStatus extends OfflineStatusNotifier {
 }
 
 void main() {
+  setUp(() {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    PodcastDownloadStore.instance =
+        PodcastDownloadStore(db, CacheService(db));
+  });
+
   test('online: every music track can play', () {
     final p = make();
     expect(p.canPlay(track('a')), isTrue);
@@ -85,6 +96,7 @@ void main() {
     final c = ProviderContainer(overrides: [
       offlineStatusProvider.overrideWith(() => status),
       downloadRegistryRevisionProvider.overrideWith((ref) => revision),
+      podcastDownloadRevisionProvider.overrideWith((ref) => 0),
     ]);
     addTearDown(c.dispose);
     // A podcast track is used offline so the lookup never needs a registry.

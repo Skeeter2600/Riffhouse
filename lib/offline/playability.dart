@@ -1,5 +1,6 @@
 import '../models/jellyfin_models.dart';
 import 'download_registry.dart';
+import 'podcast_download_store.dart';
 
 /// The single rule behind "if you can tap it, it plays".
 class Playability {
@@ -44,6 +45,6 @@ Playability buildPlayability({
       internetAvailable: internetAvailable,
       isTrackDownloaded: (id) =>
           DownloadRegistry.instance.isTrackDownloaded(id),
-      // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
-      isEpisodeDownloaded: (_) => false,
+      isEpisodeDownloaded: (guid) =>
+          PodcastDownloadStore.instance.isDownloaded(guid),
     );

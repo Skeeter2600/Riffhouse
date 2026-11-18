@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
+import '../offline/connectivity_monitor.dart';
+import '../offline/podcast_download_store.dart';
 
 class PodcastService {
   static const String _listenedPrefsKey = 'listened_podcast_episodes';
@@ -166,6 +168,10 @@ class PodcastService {
   /// Fetches episodes for a specific podcast feed (caches in-memory for 30 minutes)
   Future<List<PodcastEpisode>> fetchEpisodes(PodcastFeed feed, {bool forceRefresh = false}) async {
     final cacheKey = feed.id;
+    // No internet: only downloaded episodes can play, and asking is pointless.
+    if (ConnectivityMonitor.instance?.internetAvailable.value == false) {
+      return PodcastDownloadStore.instance.episodesForFeed(feed.id);
+    }
     final cached = _episodesCache[cacheKey];
     if (!forceRefresh && cached != null) {
       final age = DateTime.now().difference(cached.cachedAt);
@@ -197,6 +203,8 @@ class PodcastService {
       if (cached != null) {
         return cached.episodes;
       }
+      final downloaded = PodcastDownloadStore.instance.episodesForFeed(feed.id);
+      if (downloaded.isNotEmpty) return downloaded;
       rethrow;
     }
   }
@@ -341,9 +349,12 @@ class PodcastService {
 
   /// Fetches latest week's worth of episodes aggregated from all active feeds
   Future<List<PodcastEpisode>> fetchRecentEpisodesAcrossAllFeeds() async {
+    // No internet: everything downloaded, however old.
+    if (ConnectivityMonitor.instance?.internetAvailable.value == false) {
+      return PodcastDownloadStore.instance.all;
+    }
     final feeds = await getSubscribedFeeds();
     final List<PodcastEpisode> allEpisodes = [];
-
     // Fetch all in parallel
     final results = await Future.wait(
       feeds.map((feed) => fetchEpisodes(feed).catchError((_) => <PodcastEpisode>[])),
@@ -438,6 +449,12 @@ class PodcastService {
     } catch (_) {
       // Ignore error
     }
+  }
+
+  /// The episode was played to the end: remember that, and drop its download.
+  Future<void> markFinished(String guid) async {
+    await markAsListened(guid, true);
+    await PodcastDownloadStore.instance.delete(guid);
   }
 
   String _sanitizeDescription(String html) {

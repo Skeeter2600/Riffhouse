@@ -6,10 +6,13 @@ import 'package:go_router/go_router.dart';
 
 import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
+import '../providers/offline_provider.dart';
 import '../providers/podcast_provider.dart';
+import '../offline/podcast_download_store.dart';
 import '../audio/queue_notifier.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/episode_download_button.dart';
 
 class PodcastsScreen extends ConsumerStatefulWidget {
   const PodcastsScreen({super.key});
@@ -142,6 +145,9 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
     final recentEpisodesAsync = ref.watch(recentEpisodesProvider);
     final listenedSet = ref.watch(listenedEpisodesProvider);
     final queueState = ref.watch(queueNotifierProvider);
+    // Without internet only downloaded episodes can play.
+    final noInternet = !ref.watch(offlineStatusProvider).internetAvailable;
+    ref.watch(podcastDownloadRevisionProvider);
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -191,7 +197,17 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
                   child: Text('Error loading feeds: $err', style: const TextStyle(color: AppColors.textMuted)),
                 ),
               ),
-              data: (feeds) {
+              data: (allFeeds) {
+                final feeds = noInternet
+                    ? allFeeds
+                        .where((f) => PodcastDownloadStore.instance
+                            .episodesForFeed(f.id)
+                            .isNotEmpty)
+                        .toList()
+                    : allFeeds;
+                if (feeds.isEmpty && noInternet && allFeeds.isNotEmpty) {
+                  return const SliverToBoxAdapter(child: SizedBox.shrink());
+                }
                 if (feeds.isEmpty) {
                   return SliverToBoxAdapter(
                     child: Padding(
@@ -339,7 +355,9 @@ class _PodcastsScreenState extends ConsumerState<PodcastsScreen> {
                     child: Center(
                       child: Text(
                         _selectedCategory == 'All'
-                            ? 'No recent episodes from the last week.'
+                            ? (noInternet
+                                ? 'No downloaded episodes.'
+                                : 'No recent episodes from the last week.')
                             : 'No recent episodes in this category.',
                         style: const TextStyle(color: AppColors.textMuted),
                       ),
@@ -641,9 +659,11 @@ class _EpisodeCard extends StatelessWidget {
                             ),
                           ),
                         ),
-                        // Duration
+                        // Download + Duration
                         Row(
                           children: [
+                            EpisodeDownloadButton(episode: episode),
+                            const SizedBox(width: 6),
                             const Icon(Icons.access_time_rounded, color: AppColors.textMuted, size: 12),
                             const SizedBox(width: 4),
                             Text(

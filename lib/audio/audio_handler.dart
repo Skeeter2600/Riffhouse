@@ -297,7 +297,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           if (currentTrack.id.startsWith('podcast_')) {
             final guid = currentTrack.id.substring('podcast_'.length);
             final podcastService = PodcastService();
-            unawaited(podcastService.markAsListened(guid, true));
+            unawaited(podcastService.markFinished(guid));
           } else if (!_currentTrackCountedAsListen) {
             _currentTrackCountedAsListen = true;
             unawaited(_playlistService.recordPlay(currentTrack.jellyfinId));
@@ -1281,15 +1281,21 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  /// The local file to play [track] from, or null to stream it. A downloaded
+  /// podcast episode has a stream URL as well, but its file wins.
+  static String? audioSourcePathFor(
+          JellyfinTrack track, String? Function(String id) cachedPathLookup) =>
+      cachedPathLookup(track.jellyfinId);
+
   /// Returns a standard [AudioSource.uri] for streaming or
   /// an [AudioSource.file] when the track is already fully cached.
   AudioSource _buildAudioSource(JellyfinTrack track) {
-    if (track.streamUrl != null) {
-      return AudioSource.uri(Uri.parse(track.streamUrl!), tag: _trackToMediaItem(track));
-    }
-    final cachedPath = _cacheService.getCachedPathSync(track.jellyfinId);
+    final cachedPath = audioSourcePathFor(track, _cacheService.getCachedPathSync);
     if (cachedPath != null) {
       return AudioSource.file(cachedPath, tag: _trackToMediaItem(track));
+    }
+    if (track.streamUrl != null) {
+      return AudioSource.uri(Uri.parse(track.streamUrl!), tag: _trackToMediaItem(track));
     }
 
     final streamUrl = _playlistService.musicService.getStreamUrl(track.jellyfinId);

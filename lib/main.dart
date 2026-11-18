@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'offline/podcast_download_store.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'offline/playability.dart';
@@ -42,6 +43,9 @@ Future<void> main() async {
   await globalCacheService.init();
   DownloadRegistry.instance = DownloadRegistry(db, globalCacheService);
   await DownloadRegistry.instance.load();
+  PodcastDownloadStore.instance =
+      PodcastDownloadStore(db, globalCacheService);
+  await PodcastDownloadStore.instance.load();
   
   // Restore the saved sign-in up front, so the audio handler (which Android
   // Auto can start without the UI) and the first frame both have it.

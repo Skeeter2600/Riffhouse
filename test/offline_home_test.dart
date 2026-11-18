@@ -6,6 +6,7 @@ import 'package:riffhouse/offline/download_registry.dart';
 import 'package:riffhouse/providers/auth_provider.dart';
 import 'package:riffhouse/providers/library_provider.dart';
 import 'package:riffhouse/providers/offline_provider.dart';
+import 'package:riffhouse/providers/podcast_provider.dart';
 import 'package:riffhouse/screens/library_screen.dart';
 
 RecentlyPlayedItem item(String id, RecentlyPlayedType type) =>
@@ -52,6 +53,8 @@ void main() {
         musicServiceProvider.overrideWithValue(null),
         downloadRegistryProvider.overrideWithValue(_Registry()),
         downloadedTracksProvider.overrideWith((ref) async => []),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        recentEpisodesProvider.overrideWith((ref) async => []),
         newAlbumsProvider.overrideWith((ref) async =>
             NewForYouData(albums: [album], isFallback: false)),
       ],

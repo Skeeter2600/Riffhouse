@@ -76,6 +76,7 @@ ProviderContainer offlineContainer(_FakeRegistry registry,
   final c = ProviderContainer(overrides: [
     offlineStatusProvider.overrideWith(() => _OfflineStatus()),
     downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+    podcastDownloadRevisionProvider.overrideWith((ref) => 0),
     musicServiceProvider.overrideWithValue(null),
     downloadRegistryProvider.overrideWithValue(registry),
     if (db != null) databaseProvider.overrideWithValue(db),
@@ -136,6 +137,7 @@ void main() {
     final c = ProviderContainer(overrides: [
       offlineStatusProvider.overrideWith(() => _OfflineStatus()),
       downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+      podcastDownloadRevisionProvider.overrideWith((ref) => 0),
       musicServiceProvider.overrideWithValue(null),
       downloadRegistryProvider.overrideWithValue(_FakeRegistry([
         t('1', albumId: 'a', albumName: 'Alpha'),
@@ -210,6 +212,7 @@ void main() {
       overrides: [
         offlineStatusProvider.overrideWith(() => _OfflineStatus()),
         downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
         musicServiceProvider.overrideWithValue(null),
         downloadedTracksProvider.overrideWith((ref) async => [lib[0], lib[2]]),
       ],

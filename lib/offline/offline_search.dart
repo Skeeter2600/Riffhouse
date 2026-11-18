@@ -47,17 +47,22 @@ class OfflineSearchInputs {
 /// The single place that decides what is searchable offline: downloaded
 /// tracks, offline-playable playlists, and episodes. Feed episodes already
 /// loaded are only included when the internet is up (they stream); downloaded
-/// episodes (Task 9) get added here.
+/// episodes always are. An episode in both lists appears once.
 OfflineSearchInputs buildOfflineSearchInputs({
   required List<JellyfinTrack> downloadedTracks,
   required List<JellyfinPlaylist> offlinePlaylists,
   required List<PodcastEpisode> loadedFeedEpisodes,
   required bool internetAvailable,
+  List<PodcastEpisode> downloadedEpisodes = const [],
 }) {
+  final seen = <String>{};
   return OfflineSearchInputs(
     tracks: downloadedTracks,
     playlists: offlinePlaylists,
-    episodes: internetAvailable ? loadedFeedEpisodes : const [],
+    episodes: [
+      ...downloadedEpisodes,
+      if (internetAvailable) ...loadedFeedEpisodes,
+    ].where((e) => seen.add(e.guid)).toList(),
   );
 }
 

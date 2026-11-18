@@ -13,10 +13,41 @@ import '../offline/app_image_cache.dart';
 import '../offline/connectivity_monitor.dart';
 import '../offline/download_registry.dart';
 import '../offline/pending_change_sync.dart';
+import '../services/cache_service.dart';
 import '../services/music_service.dart';
 import '../utils/formatters.dart';
 import 'auth_provider.dart';
 import 'library_provider.dart';
+
+/// Why downloads cannot run right now (Wi-Fi only without Wi-Fi, storage
+/// limit reached), or null if they can. Shared by music and podcast downloads.
+Future<String?> downloadBlockedReason({
+  required bool wifiOnly,
+  required int storageLimitBytes,
+  required CacheService cache,
+}) async {
+  if (wifiOnly && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    try {
+      final connections = await Connectivity().checkConnectivity();
+      final unmetered = connections.contains(ConnectivityResult.wifi) ||
+          connections.contains(ConnectivityResult.ethernet);
+      if (!unmetered) {
+        return 'Downloads are set to Wi-Fi only. Connect to Wi-Fi and try again.';
+      }
+    } catch (_) {
+      // If the connection type cannot be read, do not block.
+    }
+  }
+
+  if (storageLimitBytes > 0) {
+    final used = await cache.getCacheSizeBytes();
+    if (used >= storageLimitBytes) {
+      return 'Download limit of ${formatBytes(storageLimitBytes)} reached. '
+          'Raise it in Settings or remove some downloads.';
+    }
+  }
+  return null;
+}
 
 class DownloadState {
   /// Tracks being downloaded right now.
@@ -350,31 +381,11 @@ class DownloadNotifier extends Notifier<DownloadState> {
     }
   }
 
-  /// Why downloads cannot run right now, or null if they can.
-  Future<String?> _blockedReason() async {
-    if (state.wifiOnly && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      try {
-        final connections = await Connectivity().checkConnectivity();
-        final unmetered = connections.contains(ConnectivityResult.wifi) ||
-            connections.contains(ConnectivityResult.ethernet);
-        if (!unmetered) {
-          return 'Downloads are set to Wi-Fi only. Connect to Wi-Fi and try again.';
-        }
-      } catch (_) {
-        // If the connection type cannot be read, do not block.
-      }
-    }
-
-    final limit = state.storageLimitBytes;
-    if (limit > 0) {
-      final used = await ref.read(cacheServiceProvider).getCacheSizeBytes();
-      if (used >= limit) {
-        return 'Download limit of ${formatBytes(limit)} reached. '
-            'Raise it in Settings or remove some downloads.';
-      }
-    }
-    return null;
-  }
+  Future<String?> _blockedReason() => downloadBlockedReason(
+        wifiOnly: state.wifiOnly,
+        storageLimitBytes: state.storageLimitBytes,
+        cache: ref.read(cacheServiceProvider),
+      );
 
   Future<void> _downloadBatch(String batchId, List<JellyfinTrack> tracks) async {
     final cacheService = ref.read(cacheServiceProvider);

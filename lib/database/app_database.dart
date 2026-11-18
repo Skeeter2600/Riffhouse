@@ -79,6 +79,24 @@ class PendingChanges extends Table {
   DateTimeColumn get createdAt => dateTime()();
 }
 
+
+/// Podcast episodes the user downloaded; the audio file itself lives in the
+/// audio cache under `podcast_<guid>`.
+class DownloadedEpisodes extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get guid => text().unique()();
+  TextColumn get feedId => text()();
+  TextColumn get title => text()();
+  TextColumn get description => text()();
+  TextColumn get streamUrl => text()();
+  TextColumn get imageUrl => text()();
+  TextColumn get podcastTitle => text()();
+  TextColumn get podcastPublisher => text()();
+  DateTimeColumn get pubDate => dateTime()();
+  IntColumn get durationMs => integer()();
+  DateTimeColumn get downloadedAt => dateTime()();
+}
+
 // ─── Database ─────────────────────────────────────────────────────────────────
 
 @DriftDatabase(tables: [
@@ -88,6 +106,7 @@ class PendingChanges extends Table {
   ServerConfigs,
   LocalTracks,
   PendingChanges,
+  DownloadedEpisodes,
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
@@ -95,7 +114,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -113,6 +132,10 @@ class AppDatabase extends _$AppDatabase {
           if (from < 4) {
             // A new, empty table; nothing existing is touched.
             await m.createTable(pendingChanges);
+          }
+          if (from < 5) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(downloadedEpisodes);
           }
         },
       );
@@ -259,6 +282,21 @@ class AppDatabase extends _$AppDatabase {
   Future<void> updatePendingPayload(int id, Map<String, dynamic> payload) =>
       (update(pendingChanges)..where((t) => t.id.equals(id)))
           .write(PendingChangesCompanion(payloadJson: Value(jsonEncode(payload))));
+
+  // ── DownloadedEpisodes ──────────────────────────────────────────────────────
+
+  Future<List<DownloadedEpisode>> getAllDownloadedEpisodes() =>
+      select(downloadedEpisodes).get();
+
+  Future<void> upsertDownloadedEpisode(DownloadedEpisodesCompanion entry) =>
+      into(downloadedEpisodes).insert(
+        entry,
+        onConflict: DoUpdate((_) => entry.copyWith(id: const Value.absent()),
+            target: [downloadedEpisodes.guid]),
+      );
+
+  Future<int> deleteDownloadedEpisode(String guid) =>
+      (delete(downloadedEpisodes)..where((t) => t.guid.equals(guid))).go();
 
   // ── ServerConfig ─────────────────────────────────────────────────────────────
 

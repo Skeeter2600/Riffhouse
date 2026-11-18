@@ -6,10 +6,12 @@ import 'package:go_router/go_router.dart';
 
 import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
+import '../providers/offline_provider.dart';
 import '../providers/podcast_provider.dart';
 import '../audio/queue_notifier.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
+import '../widgets/episode_download_button.dart';
 
 class PodcastDetailScreen extends ConsumerStatefulWidget {
   final String feedId;
@@ -277,7 +279,8 @@ class _PodcastDetailScreenState extends ConsumerState<PodcastDetailScreen> {
                 ),
                 data: (episodes) {
                   final now = DateTime.now();
-                  final filtered = _filterLastWeek
+                  final filtered = _filterLastWeek &&
+                          ref.watch(offlineStatusProvider).internetAvailable
                       ? episodes.where((ep) => now.difference(ep.pubDate).inDays <= 7).toList()
                       : episodes;
 
@@ -534,9 +537,11 @@ class _EpisodeCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // Duration
+                  // Download + Duration
                   Row(
                     children: [
+                      EpisodeDownloadButton(episode: episode),
+                      const SizedBox(width: 8),
                       const Icon(Icons.access_time_rounded, color: AppColors.textMuted, size: 14),
                       const SizedBox(width: 4),
                       Text(
