@@ -80,7 +80,7 @@ final playabilityProvider = Provider<Playability>((ref) {
 
 /// Offline search over downloaded content, shared by both search surfaces.
 final offlineSearchProvider =
-    FutureProvider.family<OfflineSearchResult, String>((ref, query) async {
+    FutureProvider.autoDispose.family<OfflineSearchResult, String>((ref, query) async {
   final status = ref.watch(offlineStatusProvider);
   final tracks = await ref.watch(downloadedTracksProvider.future);
   final playlists = await ref.watch(playlistsProvider.future);

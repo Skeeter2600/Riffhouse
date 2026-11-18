@@ -22,14 +22,20 @@ class _SearchResults {
   final List<JellyfinAlbum> albums;
   final List<JellyfinArtist> artists;
   final List<PodcastEpisode> episodes;
+  final List<JellyfinPlaylist> playlists;
   const _SearchResults({
     this.tracks = const [],
     this.albums = const [],
     this.artists = const [],
     this.episodes = const [],
+    this.playlists = const [],
   });
   bool get isEmpty =>
-      tracks.isEmpty && albums.isEmpty && artists.isEmpty && episodes.isEmpty;
+      tracks.isEmpty &&
+      albums.isEmpty &&
+      artists.isEmpty &&
+      episodes.isEmpty &&
+      playlists.isEmpty;
 }
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
@@ -83,6 +89,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             albums: r.albums,
             artists: r.artists,
             episodes: r.episodes,
+            playlists: r.playlists,
           );
         });
       }
@@ -199,6 +206,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ..._results.artists.map((a) => _ArtistResultTile(artist: a)),
         ],
 
+        // Playlists (offline search only)
+        if (_results.playlists.isNotEmpty) ...[
+          _sectionHeader('Playlists', _results.playlists.length),
+          ..._results.playlists.map((p) => _PlaylistResultTile(playlist: p)),
+        ],
+
         // Episodes (offline search only)
         if (_results.episodes.isNotEmpty) ...[
           _sectionHeader('Episodes', _results.episodes.length),
@@ -295,6 +308,33 @@ class _AlbumResultTile extends ConsumerWidget {
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
       trailing: const Icon(Icons.chevron_right, color: AppColors.textMuted),
       onTap: () => context.push('/album/${album.id}'),
+    );
+  }
+}
+
+class _PlaylistResultTile extends StatelessWidget {
+  final JellyfinPlaylist playlist;
+  const _PlaylistResultTile({required this.playlist});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: const SizedBox(
+          width: 48,
+          height: 48,
+          child: ArtPlaceholder(icon: Icons.queue_music_rounded),
+        ),
+      ),
+      title: Text(playlist.name,
+          style: const TextStyle(
+              color: AppColors.textPrimary, fontWeight: FontWeight.w500)),
+      subtitle: Text('${playlist.trackCount} tracks',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+      trailing: const Icon(Icons.chevron_right, color: AppColors.textMuted),
+      onTap: () => context.push('/playlist/${playlist.id}'),
     );
   }
 }

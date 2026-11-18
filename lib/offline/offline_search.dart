@@ -11,6 +11,7 @@ class OfflineSearchResult {
   final List<JellyfinArtist> artists;
   final List<JellyfinPlaylist> playlists;
   final List<PodcastEpisode> episodes;
+  final List<String> genres;
 
   const OfflineSearchResult({
     this.tracks = const [],
@@ -18,9 +19,11 @@ class OfflineSearchResult {
     this.artists = const [],
     this.playlists = const [],
     this.episodes = const [],
+    this.genres = const [],
   });
 
   bool get isEmpty =>
+      genres.isEmpty &&
       tracks.isEmpty &&
       albums.isEmpty &&
       artists.isEmpty &&
@@ -71,7 +74,14 @@ OfflineSearchResult searchOffline(
   final matchedTracks = tracks
       .where((t) => m(t.name) || t.artists.any(m) || m(t.albumName))
       .toList();
+  final genres = <String>{
+    for (final t in tracks)
+      for (final g in t.genres)
+        if (g.trim().isNotEmpty && m(g.trim())) g.trim(),
+  }.toList()
+    ..sort();
   return OfflineSearchResult(
+    genres: genres,
     tracks: matchedTracks,
     albums: albumsFromTracks(tracks)
         .where((a) => m(a.name) || m(a.artist))

@@ -1,10 +1,17 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:riffhouse/providers/library_provider.dart';
+import 'package:riffhouse/providers/offline_provider.dart';
+import 'package:riffhouse/providers/podcast_provider.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
 import 'package:riffhouse/models/podcast_episode.dart';
 import 'package:riffhouse/offline/offline_search.dart';
 
 JellyfinTrack t(String name,
-        {String artist = '', String albumId = '', String album = ''}) =>
+        {String artist = '',
+        String albumId = '',
+        String album = '',
+        List<String> genres = const []}) =>
     JellyfinTrack(
       id: name,
       name: name,
@@ -12,7 +19,7 @@ JellyfinTrack t(String name,
       albumArtist: artist,
       albumId: albumId,
       albumName: album,
-      genres: const [],
+      genres: genres,
       durationMs: 1000,
       serverId: '',
     );
@@ -29,6 +36,23 @@ PodcastEpisode ep(String title, String show) => PodcastEpisode(
       podcastTitle: show,
       podcastPublisher: '',
     );
+
+class _OfflineStatus extends OfflineStatusNotifier {
+  @override
+  OfflineStatus build() => const OfflineStatus(serverReachable: false);
+}
+
+class _NoPlaylists extends PlaylistsNotifier {
+  @override
+  Future<List<JellyfinPlaylist>> build() async => const [];
+}
+
+class _LibraryTracks extends TracksNotifier {
+  final List<JellyfinTrack> all;
+  _LibraryTracks(this.all);
+  @override
+  Future<List<JellyfinTrack>> build() async => all;
+}
 
 void main() {
   final tracks = [
@@ -53,6 +77,48 @@ void main() {
   test('episodes match by show title', () {
     final r = s('daily', episodes: [ep('Monday', 'The Daily'), ep('x', 'Y')]);
     expect(r.episodes.map((e) => e.title), ['Monday']);
+  });
+
+  test('albums, artists and genres derive only from the supplied tracks', () {
+    final supplied = [
+      t('A', artist: 'Ann', albumId: 'x', album: 'Rock One', genres: ['Rock']),
+    ];
+    // A second library track (Rockabilly genre, Rocky artist, Rock Two album)
+    // is deliberately not supplied.
+    final r = searchOffline('rock',
+        tracks: supplied, playlists: const [], episodes: const []);
+    expect(r.albums.map((a) => a.name), ['Rock One']);
+    expect(r.artists, isEmpty);
+    expect(r.genres, ['Rock']);
+    expect(
+        searchOffline('rocky',
+                tracks: supplied, playlists: const [], episodes: const [])
+            .isEmpty,
+        isTrue);
+  });
+
+  test('offlineSearchProvider never surfaces a non-downloaded track',
+      () async {
+    final downloaded =
+        t('Got', artist: 'Ann', albumId: 'd', album: 'Dl', genres: ['Pop']);
+    final cachedOnly = t('Cached',
+        artist: 'Ann', albumId: 'c', album: 'Cached Album', genres: ['Metal']);
+    final c = ProviderContainer(overrides: [
+      offlineStatusProvider.overrideWith(() => _OfflineStatus()),
+      downloadedTracksProvider.overrideWith((ref) async => [downloaded]),
+      tracksProvider
+          .overrideWith(() => _LibraryTracks([downloaded, cachedOnly])),
+      playlistsProvider.overrideWith(() => _NoPlaylists()),
+      recentEpisodesProvider.overrideWith((ref) async => const []),
+    ]);
+    addTearDown(c.dispose);
+    final r = await c.read(offlineSearchProvider('c').future);
+    expect(r.tracks.map((e) => e.name), isNot(contains('Cached')));
+    expect(r.albums.map((e) => e.name), isNot(contains('Cached Album')));
+    final metal = await c.read(offlineSearchProvider('metal').future);
+    expect(metal.genres, isEmpty);
+    final got = await c.read(offlineSearchProvider('got').future);
+    expect(got.tracks.map((e) => e.name), ['Got']);
   });
 
   test('blank query is empty', () {

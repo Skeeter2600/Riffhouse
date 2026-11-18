@@ -103,28 +103,39 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           .take(10)
           .toList();
 
-      // Collect unique genres from the local track library
-      final allTracks = ref.read(tracksProvider).valueOrNull ?? [];
-      final genreSet = <String>{};
-      for (final t in allTracks) {
-        for (final g in t.genres) {
-          final clean = g.trim();
-          if (clean.isNotEmpty) genreSet.add(clean);
+      final isOffline = ref.read(offlineStatusProvider).offline;
+      final offlineResult = isOffline
+          ? await ref.read(offlineSearchProvider(query).future)
+          : null;
+
+      // Collect unique genres from the local track library (offline: only
+      // the downloaded tracks, via the shared offline search).
+      List<String> filteredGenres;
+      if (offlineResult != null) {
+        filteredGenres = offlineResult.genres.take(3).toList();
+      } else {
+        final allTracks = ref.read(tracksProvider).valueOrNull ?? [];
+        final genreSet = <String>{};
+        for (final t in allTracks) {
+          for (final g in t.genres) {
+            final clean = g.trim();
+            if (clean.isNotEmpty) genreSet.add(clean);
+          }
         }
+        filteredGenres = genreSet
+            .where((g) => g.toLowerCase().contains(qLower))
+            .take(3)
+            .toList()
+          ..sort();
       }
-      final filteredGenres = genreSet
-          .where((g) => g.toLowerCase().contains(qLower))
-          .take(3)
-          .toList()
-        ..sort();
 
       List<JellyfinTrack> tracks = [];
       List<JellyfinAlbum> albums = [];
       List<JellyfinArtist> artists = [];
       List<PodcastEpisode> episodes = [];
 
-      if (ref.read(offlineStatusProvider).offline) {
-        final r = await ref.read(offlineSearchProvider(query).future);
+      if (offlineResult != null) {
+        final r = offlineResult;
         tracks = r.tracks.take(10).toList();
         albums = r.albums.take(10).toList();
         artists = r.artists.take(10).toList();
