@@ -200,7 +200,9 @@ final smartMixTracksProvider =
   }
 
   final running = _mixInFlight[mixType];
-  if (running != null) return running;
+  // The running generation may have started under different connectivity (the
+  // provider reruns when it changes), so reduce it to what plays right now.
+  if (running != null) return playability.filter(await running);
 
   final generation = _generateSmartMix(
     mixType: mixType,
