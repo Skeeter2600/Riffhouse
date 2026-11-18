@@ -728,6 +728,11 @@ class _TrackItem extends ConsumerWidget {
                 Navigator.pop(ctx);
                 final playlistService = ref.read(playlistServiceProvider);
                 final success = await playlistService.removeTrackFromPlaylist(playlistId, track.id);
+                if (success) {
+                  await ref
+                      .read(downloadProvider.notifier)
+                      .onTrackRemovedFromPlaylist(playlistId, track.id);
+                }
                 if (!context.mounted) return;
                 if (success) {
                   ref.invalidate(playlistTracksProvider(playlistId));

@@ -126,4 +126,62 @@ void main() {
     expect(registry.playlistTrackIds('p1'), isEmpty);
     expect(registry.playlistName('p1'), isNotNull);
   });
+
+  group('notifier and registry', () {
+    late ProviderContainer container;
+    late DownloadNotifier notifier;
+
+    Future<void> start() async {
+      await setUp0({});
+      DownloadRegistry.instance = registry;
+      container = ProviderContainer(overrides: [
+        musicServiceProvider.overrideWithValue(_FakeService()),
+        cacheServiceProvider.overrideWithValue(cache),
+      ]);
+      addTearDown(container.dispose);
+      notifier = container.read(downloadProvider.notifier);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+
+    JellyfinTrack track(String id) => JellyfinTrack(
+          id: id,
+          name: id,
+          artists: const [],
+          albumArtist: '',
+          albumName: '',
+          albumId: '',
+          genres: const [],
+          durationMs: 1,
+          serverId: 's',
+        );
+
+    test('registry pins survive a notifier change', () async {
+      await start();
+      await registry.pinTracks(['direct']);
+      await notifier.downloadSingleTrack(track('other'));
+      expect(registry.pinnedTrackIds, {'direct', 'other'});
+      expect(container.read(downloadProvider).pinnedTrackIds,
+          {'direct', 'other'});
+    });
+
+    test('track added to a downloaded playlist counts right away', () async {
+      await start();
+      await registry.setSets(playlists: {'p1'});
+      await registry.storePlaylistTrackIds('p1', 'Road', ['t1']);
+      await cacheFile('t2');
+      await notifier.onTrackAddedToPlaylist('p1', track('t2'));
+      expect(registry.playlistTrackIds('p1'), ['t1', 't2']);
+      expect(registry.isTrackDownloaded('t2'), isTrue);
+    });
+
+    test('track removed from a downloaded playlist stops counting', () async {
+      await start();
+      await registry.setSets(playlists: {'p1'});
+      await registry.storePlaylistTrackIds('p1', 'Road', ['t1', 't2']);
+      await cacheFile('t2');
+      await notifier.onTrackRemovedFromPlaylist('p1', 't2');
+      expect(registry.playlistTrackIds('p1'), ['t1']);
+      expect(registry.isTrackDownloaded('t2'), isFalse);
+    });
+  });
 }

@@ -12,6 +12,7 @@ import '../models/jellyfin_models.dart';
 import '../offline/app_image_cache.dart';
 import '../offline/connectivity_monitor.dart';
 import '../offline/download_registry.dart';
+import '../services/music_service.dart';
 import '../utils/formatters.dart';
 import 'auth_provider.dart';
 import 'library_provider.dart';
@@ -116,8 +117,15 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
   @override
   DownloadState build() {
+    final registry = DownloadRegistry.instance;
+    registry.revision.addListener(_syncFromRegistry);
+    ref.onDispose(() => registry.revision.removeListener(_syncFromRegistry));
     _load();
-    return const DownloadState();
+    return DownloadState(
+      downloadedPlaylistIds: {...registry.downloadedPlaylistIds},
+      downloadedAlbumIds: {...registry.downloadedAlbumIds},
+      pinnedTrackIds: {...registry.pinnedTrackIds},
+    );
   }
 
   Future<void> _load() async {
@@ -137,28 +145,66 @@ class DownloadNotifier extends Notifier<DownloadState> {
     }
   }
 
-  Future<void> _persistSets() => DownloadRegistry.instance.setSets(
-        pinned: state.pinnedTrackIds,
-        playlists: state.downloadedPlaylistIds,
-        albums: state.downloadedAlbumIds,
-      );
+  /// The registry owns the three sets; state mirrors it.
+  void _syncFromRegistry() {
+    final r = DownloadRegistry.instance;
+    state = state.copyWith(
+      downloadedPlaylistIds: {...r.downloadedPlaylistIds},
+      downloadedAlbumIds: {...r.downloadedAlbumIds},
+      pinnedTrackIds: {...r.pinnedTrackIds},
+    );
+  }
+
+  /// Applies a change to the registry's sets (never to a stale copy).
+  Future<void> _edit({
+    Set<String> addPinned = const {},
+    Set<String> removePinned = const {},
+    Set<String> addPlaylists = const {},
+    Set<String> removePlaylists = const {},
+    Set<String> addAlbums = const {},
+    Set<String> removeAlbums = const {},
+    bool clear = false,
+  }) {
+    final r = DownloadRegistry.instance;
+    Set<String> next(Set<String> cur, Set<String> add, Set<String> rem) =>
+        clear ? {...add} : {...cur, ...add}.difference(rem);
+    return r.setSets(
+      pinned: next(r.pinnedTrackIds, addPinned, removePinned),
+      playlists: next(r.downloadedPlaylistIds, addPlaylists, removePlaylists),
+      albums: next(r.downloadedAlbumIds, addAlbums, removeAlbums),
+    );
+  }
+
+  /// Prefetches every picture the UI shows for [track]: its own art, the
+  /// album fallback, and the album card's tagged art when known.
+  Future<void> _prefetchArt(MusicService service, JellyfinTrack track,
+      Map<String, String?> albumTags) async {
+    final urls = <String>{
+      if (track.imageTag != null)
+        service.getImageUrl(track.id, track.imageTag!),
+      if (track.albumId.isNotEmpty) service.getAlbumArtUrl(track.albumId),
+      if (track.albumId.isNotEmpty && albumTags[track.albumId] != null)
+        service.getImageUrl(track.albumId, albumTags[track.albumId]!),
+    };
+    for (final u in urls) {
+      await AppImageCache.prefetch(u);
+    }
+  }
+
+  /// Album image tags already loaded; the album list is not fetched for this.
+  Map<String, String?> _knownAlbumTags() => {
+        for (final a in ref.read(albumsProvider).valueOrNull ?? const [])
+          a.id: a.imageTag,
+      };
 
   /// Fetches album art for every downloaded track that does not have it yet,
   /// so downloads made before art was kept still show pictures offline.
   Future<void> backfillArt() async {
     final service = ref.read(musicServiceProvider);
     if (service == null) return;
-    final registry = DownloadRegistry.instance;
-    final byId = {
-      for (final t in await registry.downloadedTracks()) t.id: t,
-    };
-    final albums = <String>{};
-    for (final id in registry.downloadedTrackIds) {
-      final albumId = byId[id]?.albumId;
-      if (albumId != null && albumId.isNotEmpty) albums.add(albumId);
-    }
-    for (final albumId in albums) {
-      await AppImageCache.prefetch(service.getAlbumArtUrl(albumId));
+    final tags = _knownAlbumTags();
+    for (final t in await DownloadRegistry.instance.downloadedTracks()) {
+      await _prefetchArt(service, t, tags);
     }
   }
 
@@ -276,12 +322,7 @@ class DownloadNotifier extends Notifier<DownloadState> {
       ok = true;
       ref.read(cachedTracksProvider.notifier).refresh();
       if (service != null) {
-        unawaited(AppImageCache.prefetch(
-            service.getAlbumArtUrl(job.track.albumId)));
-        final tag = job.track.imageTag;
-        if (tag != null) {
-          unawaited(AppImageCache.prefetch(service.getImageUrl(id, tag)));
-        }
+        unawaited(_prefetchArt(service, job.track, _knownAlbumTags()));
       }
     } catch (_) {
       // Failed or cancelled. The partial file stays so a retry resumes.
@@ -400,16 +441,13 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
   /// Downloads [track] and keeps it until the user removes it.
   Future<bool> downloadSingleTrack(JellyfinTrack track) async {
-    state = state.copyWith(pinnedTrackIds: {...state.pinnedTrackIds, track.id});
-    await _persistSets();
+    await _edit(addPinned: {track.id});
     return _enqueue(track);
   }
 
   Future<void> removeDownloadedTrack(String trackId) async {
     _cancelWhere((job) => job.track.id == trackId);
-    state = state.copyWith(
-        pinnedTrackIds: {...state.pinnedTrackIds}..remove(trackId));
-    await _persistSets();
+    await _edit(removePinned: {trackId});
     await ref.read(cacheServiceProvider).deleteCachedTrack(trackId);
     ref.read(cachedTracksProvider.notifier).refresh();
   }
@@ -422,9 +460,7 @@ class DownloadNotifier extends Notifier<DownloadState> {
       String playlistId, String name, List<JellyfinTrack> tracks) async {
     await DownloadRegistry.instance.storePlaylistTrackIds(
         playlistId, name, tracks.map((t) => t.id).toList());
-    state = state.copyWith(
-        downloadedPlaylistIds: {...state.downloadedPlaylistIds, playlistId});
-    await _persistSets();
+    await _edit(addPlaylists: {playlistId});
     await _downloadBatch(playlistId, tracks);
   }
 
@@ -446,16 +482,29 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// If this playlist is marked as downloaded, automatically download the track.
   Future<void> onTrackAddedToPlaylist(String playlistId, JellyfinTrack track) async {
     if (isPlaylistDownloaded(playlistId)) {
+      final r = DownloadRegistry.instance;
+      await r.storePlaylistTrackIds(playlistId,
+          r.playlistName(playlistId) ?? playlistId,
+          [...r.playlistTrackIds(playlistId), track.id]);
       await _enqueue(track);
     }
   }
 
+  /// Called when a track is removed from a playlist: drops it from the
+  /// stored list so it stops counting as downloaded through that playlist.
+  Future<void> onTrackRemovedFromPlaylist(
+      String playlistId, String trackId) async {
+    final r = DownloadRegistry.instance;
+    if (!r.downloadedPlaylistIds.contains(playlistId)) return;
+    await r.storePlaylistTrackIds(
+        playlistId,
+        r.playlistName(playlistId) ?? playlistId,
+        r.playlistTrackIds(playlistId).where((i) => i != trackId).toList());
+  }
+
   Future<void> removePlaylistDownloads(String playlistId, List<JellyfinTrack> tracks) async {
     cancelBatch(playlistId);
-    state = state.copyWith(
-        downloadedPlaylistIds: {...state.downloadedPlaylistIds}
-          ..remove(playlistId));
-    await _persistSets();
+    await _edit(removePlaylists: {playlistId});
     await pruneUnpinnedTracks();
   }
 
@@ -464,22 +513,16 @@ class DownloadNotifier extends Notifier<DownloadState> {
   // ---------------------------------------------------------------------------
 
   Future<void> downloadAlbum(String albumId, List<JellyfinTrack> tracks) async {
-    state = state.copyWith(
-      downloadedAlbumIds: {...state.downloadedAlbumIds, albumId},
-      pinnedTrackIds: {...state.pinnedTrackIds, ...tracks.map((t) => t.id)},
-    );
-    await _persistSets();
+    await _edit(
+        addAlbums: {albumId}, addPinned: tracks.map((t) => t.id).toSet());
     await _downloadBatch(albumId, tracks);
   }
 
   Future<void> removeAlbumDownloads(String albumId, List<JellyfinTrack> tracks) async {
     cancelBatch(albumId);
-    state = state.copyWith(
-      downloadedAlbumIds: {...state.downloadedAlbumIds}..remove(albumId),
-      pinnedTrackIds:
-          state.pinnedTrackIds.difference(tracks.map((t) => t.id).toSet()),
-    );
-    await _persistSets();
+    await _edit(
+        removeAlbums: {albumId},
+        removePinned: tracks.map((t) => t.id).toSet());
     // Tracks that are also in a downloaded playlist survive the prune.
     await pruneUnpinnedTracks();
   }
@@ -491,13 +534,8 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// Deletes every downloaded file and forgets what was marked for download.
   Future<void> clearAllDownloads() async {
     cancelAll();
-    state = state.copyWith(
-      downloadedPlaylistIds: const {},
-      downloadedAlbumIds: const {},
-      pinnedTrackIds: const {},
-      clearMessage: true,
-    );
-    await _persistSets();
+    state = state.copyWith(clearMessage: true);
+    await _edit(clear: true);
     await ref.read(cachedTracksProvider.notifier).clearAll();
   }
 
