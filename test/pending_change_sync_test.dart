@@ -46,6 +46,18 @@ class _FakeServer extends Fake implements MusicService {
   @override
   Future<bool> isReachable() async => reachable;
 
+  SessionStatus session = SessionStatus.valid;
+  bool? Function(String playlistId) exists = (_) => true;
+
+  @override
+  Future<SessionStatus> checkSession() async => session;
+
+  @override
+  Future<bool?> playlistExists(String playlistId) async {
+    calls.add('exists:$playlistId');
+    return exists(playlistId);
+  }
+
   @override
   Future<String?> createPlaylist(String name, List<String> trackIds) async {
     calls.add('create:$name:${trackIds.join(',')}');
@@ -304,19 +316,103 @@ void main() {
     expect(await pending(), isEmpty);
   });
 
-  test('a failed edit is dropped only when the server is reachable', () async {
-    offline = true;
-    await playlists.addTrackToPlaylist('gone', 't1');
-    offline = false;
+  group('a refused change', () {
+    setUp(() async {
+      offline = true;
+      await playlists.addTrackToPlaylist('p1', 't1');
+      offline = false;
+      server.onAdd = (_, __) => false;
+    });
 
-    server.onAdd = (_, __) => false;
-    server.reachable = false;
+    test('is kept when the session is not valid', () async {
+      server.session = SessionStatus.unauthorized;
+      server.exists = (_) => false;
+      await PendingChangeSync.flush(server, db);
+      expect(await pending(), hasLength(1));
+    });
+
+    test('is kept when the playlist still exists', () async {
+      await PendingChangeSync.flush(server, db);
+      expect(await pending(), hasLength(1));
+    });
+
+    test('is kept when it is unknown whether the playlist exists', () async {
+      server.exists = (_) => null;
+      await PendingChangeSync.flush(server, db);
+      expect(await pending(), hasLength(1));
+    });
+
+    test('is dropped once the playlist is confirmed gone', () async {
+      server.exists = (id) => id != 'p1';
+      await PendingChangeSync.flush(server, db);
+      expect(server.calls, contains('exists:p1'));
+      expect(await pending(), isEmpty);
+    });
+
+    test('stops the flush when kept', () async {
+      offline = true;
+      await FavoritesStore.setFavorite(server, 't2', true);
+      offline = false;
+      await PendingChangeSync.flush(server, db);
+      expect(server.calls.where((c) => c.startsWith('favorite')), isEmpty);
+      expect(await pending(), hasLength(2));
+    });
+  });
+
+  test('a like the server refuses is kept, even with a valid session',
+      () async {
+    offline = true;
+    await FavoritesStore.setFavorite(server, 't1', true);
+    offline = false;
+    server.onFavorite = (_, __) => false;
     await PendingChangeSync.flush(server, db);
     expect(await pending(), hasLength(1));
+    expect(FavoritesStore.isFavorite('t1'), isTrue);
+  });
 
-    server.reachable = true;
+  test('an edit queued while the playlist is being created reaches the '
+      'server playlist', () async {
+    offline = true;
+    final id = await playlists.createPlaylistOnServer('Road', ['t1']);
+    offline = false;
+    Future<bool>? lateAdd;
+    server.onCreate = (_, __) {
+      // The user adds a track through the local id mid-flush.
+      lateAdd = playlists.addTrackToPlaylist(id!, 't9');
+      return 'srv1';
+    };
     await PendingChangeSync.flush(server, db);
+    expect(await lateAdd, isTrue);
+    expect(server.calls.where((c) => c.startsWith('add:')), ['add:srv1:t9']);
     expect(await pending(), isEmpty);
+  });
+
+  test('a change queued during a running flush is sent by that flush',
+      () async {
+    offline = true;
+    await playlists.addTrackToPlaylist('p1', 't1');
+    offline = false;
+    server.onAdd = (_, __) {
+      // Arrives while the flush is busy; its own flush call joins in.
+      db
+          .addPendingChange('favorite', {'trackId': 't5', 'value': true},
+              owner: MusicService.ownerOf(server))
+          .then((_) => PendingChangeSync.flush(server, db));
+      return true;
+    };
+    await PendingChangeSync.flush(server, db);
+    expect(server.calls, ['add:p1:t1', 'favorite:t5:true']);
+    expect(await pending(), isEmpty);
+  });
+
+  test('creating a playlist on the server announces a playlist change',
+      () async {
+    offline = true;
+    await playlists.createPlaylistOnServer('Road', ['t1']);
+    offline = false;
+    final before = PendingChangeSync.playlistsChanged.value;
+    await PendingChangeSync.flush(server, db);
+    expect(PendingChangeSync.playlistsChanged.value, greaterThan(before));
   });
 
   test('a failed create is kept for the next try', () async {

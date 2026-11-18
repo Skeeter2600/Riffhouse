@@ -331,6 +331,11 @@ final artistsProvider =
 class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
   @override
   Future<List<JellyfinPlaylist>> build() async {
+    // Reload when queued offline playlists are created on the server.
+    final changes = PendingChangeSync.playlistsChanged;
+    void reload() => ref.invalidateSelf();
+    changes.addListener(reload);
+    ref.onDispose(() => changes.removeListener(reload));
     final offline = ref.watch(playabilityProvider).offline;
     final service = ref.watch(musicServiceProvider);
     final db = ref.watch(databaseProvider);

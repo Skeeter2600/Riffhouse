@@ -688,6 +688,18 @@ class SubsonicService extends MusicService {
   }
 
   @override
+  Future<bool?> playlistExists(String playlistId) async {
+    try {
+      await _get('getPlaylist', params: {'id': playlistId}, live: true);
+      return true;
+    } on SubsonicError catch (e) {
+      return e.code == 70 ? false : null; // 70: not found
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {
     try {
       await _get(

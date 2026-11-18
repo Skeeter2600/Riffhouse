@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../database/app_database.dart';
 import '../services/music_service.dart';
 import '../utils/log.dart';
@@ -10,8 +12,9 @@ import 'download_registry.dart';
 ///
 /// Each row is deleted as soon as the server accepted it, so a flush that
 /// stops halfway never sends a change twice. On the first failure it stops
-/// and the rest waits for the next flush. A playlist edit the server turns
-/// down while it is reachable (the playlist is gone) is dropped. Each row
+/// and the rest waits for the next flush. A refused change is kept, except a
+/// playlist edit when the session is valid and the server confirms the
+/// playlist no longer exists. Each row
 /// belongs to the account it was made in and is only sent to that account;
 /// rows of other accounts are left alone.
 class PendingChangeSync {
@@ -26,6 +29,11 @@ class PendingChangeSync {
   static const localPrefix = 'local_';
 
   static Future<void>? _running;
+  static (MusicService, AppDatabase)? _again;
+
+  /// Bumped when a flush created or removed a playlist, so lists of
+  /// playlists can reload.
+  static final ValueNotifier<int> playlistsChanged = ValueNotifier(0);
 
   /// Local playlist ids already created on the server, to their server ids.
   /// Screens opened before the flush may still use the local id.
@@ -34,10 +42,28 @@ class PendingChangeSync {
   static String serverIdFor(String playlistId) =>
       _serverIds[playlistId] ?? playlistId;
 
-  /// Sends what is pending. A call while a flush runs waits for that one.
+  /// Sends what is pending. A call while a flush runs waits for that one,
+  /// which then goes round once more so nothing queued meanwhile is left.
   static Future<void> flush(MusicService service, AppDatabase db) {
     if (!service.isSignedIn) return Future.value();
-    return _running ??= _flush(service, db).whenComplete(() => _running = null);
+    if (_running != null) {
+      _again = (service, db);
+      return _running!;
+    }
+    return _running = _loop(service, db);
+  }
+
+  static Future<void> _loop(MusicService service, AppDatabase db) async {
+    try {
+      (MusicService, AppDatabase)? next = (service, db);
+      while (next != null) {
+        _again = null;
+        await _flush(next.$1, next.$2);
+        next = _again;
+      }
+    } finally {
+      _running = null;
+    }
   }
 
   static Future<void> _flush(MusicService service, AppDatabase db) async {
@@ -75,11 +101,20 @@ class PendingChangeSync {
         final ok = row.kind == addTrack
             ? await service.addTrackToPlaylist(playlistId, trackId)
             : await service.removeTrackFromPlaylist(playlistId, trackId);
-        return _finish(service, db, row, ok);
+        if (!ok && !await _playlistGone(service, playlistId)) return false;
+        if (!ok) {
+          logDebug('[PendingChangeSync] playlist $playlistId is gone; '
+              'dropped ${row.kind} ${row.payloadJson}');
+        }
+        await db.deletePendingChange(row.id);
+        return true;
       case favorite:
+        // A refused like is kept: sending it again is harmless.
         final ok = await service.setFavorite(
             p['trackId'] as String, p['value'] as bool);
-        return _finish(service, db, row, ok);
+        if (!ok) return false;
+        await db.deletePendingChange(row.id);
+        return true;
       default:
         // Never block the whole queue on a change this version can't send.
         logDebug('[PendingChangeSync] unknown change ${row.kind} '
@@ -89,41 +124,45 @@ class PendingChangeSync {
     }
   }
 
-  /// Deletes [row] once sent. A refusal only drops it when the server is
-  /// reachable, i.e. it really turned this change down.
-  static Future<bool> _finish(MusicService service, AppDatabase db,
-      PendingChange row, bool ok) async {
-    if (!ok) {
-      bool reachable;
-      try {
-        reachable = await service.isReachable();
-      } catch (_) {
-        reachable = false;
-      }
-      if (!reachable) return false;
-      logDebug('[PendingChangeSync] server refused ${row.kind} '
-          '${row.payloadJson}; dropped');
+  /// Services answer false for any failure (timeouts, server errors, an
+  /// expired sign-in), so a refusal only means "gone" when the session is
+  /// valid and the server says the playlist does not exist.
+  static Future<bool> _playlistGone(
+      MusicService service, String playlistId) async {
+    try {
+      if (await service.checkSession() != SessionStatus.valid) return false;
+      return await service.playlistExists(playlistId) == false;
+    } catch (_) {
+      return false;
     }
-    await db.deletePendingChange(row.id);
-    return true;
   }
 
   /// The playlist now exists on the server as [newId]: the create row goes,
   /// later rows and the stored playlist move to [newId], in one transaction.
   static Future<void> _rekey(
       AppDatabase db, PendingChange row, String localId, String newId) async {
-    await db.transaction(() async {
-      await db.deletePendingChange(row.id);
+    // Edits made from now on go to the server playlist.
+    _serverIds[localId] = newId;
+    Future<void> redirect() async {
       for (final later in await db.getPendingChanges(owner: row.owner)) {
         final p = jsonDecode(later.payloadJson) as Map<String, dynamic>;
         if (p['playlistId'] == localId) {
           await db.updatePendingPayload(later.id, {...p, 'playlistId': newId});
         }
       }
+    }
+
+    await db.transaction(() async {
+      await db.deletePendingChange(row.id);
+      await redirect();
       await db.renameLocalPlaylist(localId, newId);
     });
-    _serverIds[localId] = newId;
+    // An edit that read the local id just before may have been stored in
+    // the meantime; move it too, so it doesn't rely on the in-memory map
+    // (which a restart forgets).
+    await redirect();
     await DownloadRegistry.instance.replacePlaylistId(localId, newId);
+    playlistsChanged.value++;
   }
 
   /// The playlist a queued row is about, if any.
@@ -161,5 +200,6 @@ class PendingChangeSync {
       await db.deleteLocalPlaylist(localId);
     });
     await DownloadRegistry.instance.forgetPlaylist(localId);
+    playlistsChanged.value++;
   }
 }

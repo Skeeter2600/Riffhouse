@@ -753,6 +753,24 @@ class JellyfinService extends MusicService {
     }
   }
 
+  @override
+  Future<bool?> playlistExists(String playlistId) async {
+    try {
+      // The same endpoint getPlaylistTracks uses, so only a real "not
+      // found" (404) can read as gone.
+      final response = await _dio.get(
+        'Playlists/$playlistId/Items',
+        queryParameters: {'UserId': userId, 'Limit': 1},
+        options: _liveOptions,
+      );
+      return response.statusCode == 200 ? true : null;
+    } on DioException catch (e) {
+      return e.response?.statusCode == 404 ? false : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Adds a track to an existing playlist on the server.
   @override
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {

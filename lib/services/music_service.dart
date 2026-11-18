@@ -141,6 +141,10 @@ abstract class MusicService {
   /// Creates a playlist and returns its id, or null if that failed.
   Future<String?> createPlaylist(String name, List<String> trackIds);
   Future<bool> addTrackToPlaylist(String playlistId, String trackId);
+
+  /// Whether [playlistId] exists on the server: false only when the server
+  /// answered that it does not, null when that could not be found out.
+  Future<bool?> playlistExists(String playlistId);
   Future<bool> removeTrackFromPlaylist(String playlistId, String trackId);
   Future<bool> deletePlaylist(String playlistId);
 
