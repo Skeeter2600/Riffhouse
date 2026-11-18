@@ -282,6 +282,9 @@ class PlaylistService {
     required PodcastService podcastService,
     DailyMixConfig? customConfig,
     void Function()? onIncomplete,
+    bool Function(JellyfinTrack)? canPlay,
+    bool offline = false,
+    List<String> Function(String playlistId)? offlinePlaylistTrackIds,
   }) async {
     final config = customConfig ?? await getDailyMixConfig();
     return generateCustomDailyMix(
@@ -289,6 +292,9 @@ class PlaylistService {
       libraryTracks: libraryTracks,
       podcastService: podcastService,
       onIncomplete: onIncomplete,
+      canPlay: canPlay,
+      offline: offline,
+      offlinePlaylistTrackIds: offlinePlaylistTrackIds,
     );
   }
 
@@ -296,12 +302,25 @@ class PlaylistService {
   ///
   /// [onIncomplete] is called when a slot's source (podcast feed or playlist)
   /// failed to load, so callers can avoid caching a degraded mix.
+  ///
+  /// When [canPlay] is given, only playable tracks end up in the result. When
+  /// [offline] is also true, playlist slots come from [offlinePlaylistTrackIds]
+  /// (never the server) and [onIncomplete] is never called: an offline mix is
+  /// complete by definition.
   Future<List<JellyfinTrack>> generateCustomDailyMix({
     required DailyMixConfig config,
     required List<JellyfinTrack> libraryTracks,
     required PodcastService podcastService,
     void Function()? onIncomplete,
+    bool Function(JellyfinTrack)? canPlay,
+    bool offline = false,
+    List<String> Function(String playlistId)? offlinePlaylistTrackIds,
   }) async {
+    final useOfflineSources = canPlay != null && offline;
+    if (useOfflineSources) onIncomplete = null;
+    if (canPlay != null) {
+      libraryTracks = libraryTracks.where(canPlay).toList();
+    }
     final result = <JellyfinTrack>[];
     final usedTrackIds = <String>{};
     final usedEpisodeGuids = <String>{};
@@ -404,8 +423,11 @@ class PlaylistService {
                 continue;
               }
 
+              final epTrack = ep.toJellyfinTrack();
+              if (canPlay != null && !canPlay(epTrack)) continue;
+
               usedEpisodeGuids.add(ep.guid);
-              result.add(ep.toJellyfinTrack());
+              result.add(epTrack);
               episodesAdded++;
             }
           }
@@ -470,7 +492,14 @@ class PlaylistService {
           case MusicSourceType.playlist:
             if (slot.selectedPlaylistIds.isNotEmpty) {
               final playlistTracks = <JellyfinTrack>[];
+              final byId = {for (final t in libraryTracks) t.id: t};
               for (final pid in slot.selectedPlaylistIds) {
+                if (useOfflineSources) {
+                  final ids = offlinePlaylistTrackIds?.call(pid) ?? const [];
+                  playlistTracks.addAll(
+                      ids.map((id) => byId[id]).whereType<JellyfinTrack>());
+                  continue;
+                }
                 try {
                   final tracks = await musicService.getPlaylistTracks(pid);
                   // The service swallows network errors and returns an empty list.
@@ -522,7 +551,7 @@ class PlaylistService {
       }
     }
 
-    return result;
+    return canPlay == null ? result : result.where(canPlay).toList();
   }
 
   // ---------------------------------------------------------------------------

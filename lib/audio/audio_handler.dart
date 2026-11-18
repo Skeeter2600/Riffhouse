@@ -19,6 +19,8 @@ import 'package:drift/drift.dart';
 import '../database/app_database.dart';
 import '../models/jellyfin_models.dart';
 import '../services/cache_service.dart';
+import '../offline/download_registry.dart';
+import '../offline/playability.dart';
 import '../services/favorites_store.dart';
 import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
@@ -1669,12 +1671,16 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     final mixType = kSmartMixes[mediaId]?.mixType;
     if (mixType == null) return [];
 
-    final cached = await getCachedSmartMix(mixType);
-    if (cached != null && cached.isNotEmpty) return cached;
+    final playability = Playability.instance;
+    final cached = await getPlayableCachedSmartMix(mixType, playability);
+    if (cached != null) return cached;
 
     List<JellyfinTrack> libraryTracks;
     if (_allTracksCache.isNotEmpty) {
       libraryTracks = _allTracksCache;
+    } else if (playability.offline) {
+      // The server cannot be asked for the library; use what is downloaded.
+      libraryTracks = await DownloadRegistry.instance.downloadedTracks();
     } else if (_inFlightAllTracksFetch != null) {
       libraryTracks = await _inFlightAllTracksFetch!;
     } else {
@@ -1686,6 +1692,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         _inFlightAllTracksFetch = null;
       }
     }
+    libraryTracks = playability.filter(libraryTracks);
 
     var complete = true;
     final List<JellyfinTrack> mixTracks;
@@ -1697,6 +1704,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           libraryTracks: libraryTracks,
           podcastService: PodcastService(),
           onIncomplete: () => complete = false,
+          canPlay: playability.canPlay,
+          offline: playability.offline,
+          offlinePlaylistTrackIds: DownloadRegistry.instance.playlistTrackIds,
         );
       case kSmartMixHeavy:
         mixTracks = await _playlistService.getHeavyRotation(libraryTracks: libraryTracks);
@@ -1706,7 +1716,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         mixTracks = [];
     }
 
-    if (complete && mixTracks.isNotEmpty) {
+    if (complete && mixTracks.isNotEmpty && !playability.offline) {
       await cacheSmartMix(mixType, mixTracks);
     }
     return mixTracks;

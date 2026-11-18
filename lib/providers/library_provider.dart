@@ -12,6 +12,8 @@ import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
 import '../services/podcast_service.dart';
 import '../offline/offline_library.dart';
+import '../offline/download_registry.dart';
+import '../offline/playability.dart';
 import 'auth_provider.dart';
 import 'database_provider.dart';
 import 'offline_provider.dart';
