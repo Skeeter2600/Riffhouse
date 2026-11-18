@@ -77,4 +77,37 @@ void main() {
     await pump(const OfflineStatus(serverReachable: false));
     expect(find.textContaining('Offline'), findsOneWidget);
   });
+
+  test('playabilityProvider follows status and rebuilds on revision change',
+      () {
+    var revision = 0;
+    final status = _Mutable(const OfflineStatus());
+    final c = ProviderContainer(overrides: [
+      offlineStatusProvider.overrideWith(() => status),
+      downloadRegistryRevisionProvider.overrideWith((ref) => revision),
+    ]);
+    addTearDown(c.dispose);
+    // A podcast track is used offline so the lookup never needs a registry.
+    final online = c.read(playabilityProvider);
+    expect(online.canPlay(track('a')), isTrue);
+
+    status.set(
+        const OfflineStatus(serverReachable: false, internetAvailable: false));
+    final off = c.read(playabilityProvider);
+    expect(identical(off, online), isFalse);
+    expect(off.canPlay(track('podcast_g')), isFalse);
+    expect(off.offline, isTrue);
+
+    revision = 1;
+    c.invalidate(downloadRegistryRevisionProvider);
+    expect(identical(c.read(playabilityProvider), off), isFalse);
+  });
+}
+
+class _Mutable extends OfflineStatusNotifier {
+  final OfflineStatus initial;
+  _Mutable(this.initial);
+  @override
+  OfflineStatus build() => initial;
+  void set(OfflineStatus s) => state = s;
 }

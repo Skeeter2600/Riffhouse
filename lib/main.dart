@@ -83,14 +83,11 @@ Future<void> main() async {
     // Start-up must not wait on a slow server; the periodic probe carries on.
   }
 
-  Playability.instance = Playability(
+  Playability.instance = buildPlayability(
     serverReachable: () =>
         ConnectivityMonitor.instance?.serverReachable.value ?? true,
     internetAvailable: () =>
         ConnectivityMonitor.instance?.internetAvailable.value ?? true,
-    isTrackDownloaded: DownloadRegistry.instance.isTrackDownloaded,
-    // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
-    isEpisodeDownloaded: (_) => false,
   );
 
   // 3. Register the audio handler with AudioService.

@@ -1,4 +1,5 @@
 import '../models/jellyfin_models.dart';
+import 'download_registry.dart';
 
 /// The single rule behind "if you can tap it, it plays".
 class Playability {
@@ -31,3 +32,18 @@ class Playability {
   List<JellyfinTrack> filter(Iterable<JellyfinTrack> tracks) =>
       tracks.where(canPlay).toList();
 }
+
+/// Builds the app's [Playability] from live connectivity readers. The one
+/// place that decides how downloads are looked up.
+Playability buildPlayability({
+  required bool Function() serverReachable,
+  required bool Function() internetAvailable,
+}) =>
+    Playability(
+      serverReachable: serverReachable,
+      internetAvailable: internetAvailable,
+      isTrackDownloaded: (id) =>
+          DownloadRegistry.instance.isTrackDownloaded(id),
+      // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
+      isEpisodeDownloaded: (_) => false,
+    );

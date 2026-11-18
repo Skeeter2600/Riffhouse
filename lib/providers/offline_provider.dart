@@ -56,11 +56,8 @@ final downloadRegistryRevisionProvider = Provider<int>((ref) {
 final playabilityProvider = Provider<Playability>((ref) {
   final status = ref.watch(offlineStatusProvider);
   ref.watch(downloadRegistryRevisionProvider);
-  return Playability(
+  return buildPlayability(
     serverReachable: () => status.serverReachable,
     internetAvailable: () => status.internetAvailable,
-    isTrackDownloaded: (id) => DownloadRegistry.instance.isTrackDownloaded(id),
-    // Task 9 swaps in PodcastDownloadStore.instance.isDownloaded.
-    isEpisodeDownloaded: (_) => false,
   );
 });
