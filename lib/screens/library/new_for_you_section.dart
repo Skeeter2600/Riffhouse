@@ -10,6 +10,8 @@ class _NewForYouSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Server-only row: hidden while the server is unreachable.
+    if (ref.watch(offlineStatusProvider).offline) return const SizedBox.shrink();
     final newAlbumsAsync = ref.watch(newAlbumsProvider);
     final service = ref.watch(musicServiceProvider);
 

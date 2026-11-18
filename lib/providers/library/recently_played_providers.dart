@@ -273,6 +273,13 @@ final recentlyPlayedProvider = FutureProvider<List<RecentlyPlayedItem>>((ref) as
   return items;
 });
 
+/// Offline: keeps only the items [hasPlayable] says will actually play.
+List<RecentlyPlayedItem> filterRecentlyPlayedOffline(
+  List<RecentlyPlayedItem> items, {
+  required bool Function(RecentlyPlayedItem) hasPlayable,
+}) =>
+    items.where(hasPlayable).toList();
+
 /// Old server-based providers kept for Android Auto use only.
 final recentAlbumsProvider = FutureProvider<List<JellyfinAlbum>>((ref) async {
   final service = ref.watch(musicServiceProvider);

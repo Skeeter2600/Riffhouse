@@ -9,6 +9,13 @@ class _NewsPodcastsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Offline with no internet nothing streams. Task 9 adds downloaded
+    // episodes here so they show in that case.
+    final status = ref.watch(offlineStatusProvider);
+    if (status.offline && !status.internetAvailable) {
+      return const SizedBox.shrink();
+    }
+
     final episodesAsync = ref.watch(recentEpisodesProvider);
     final listenedSet = ref.watch(listenedEpisodesProvider);
     final queueState = ref.watch(queueNotifierProvider);

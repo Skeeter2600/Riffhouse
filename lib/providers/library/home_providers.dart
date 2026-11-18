@@ -13,6 +13,10 @@ class NewForYouData {
 final newAlbumsProvider = FutureProvider<NewForYouData>((ref) async {
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const NewForYouData(albums: [], isFallback: false);
+  // Server-only row: hidden while the server is unreachable.
+  if (ref.watch(offlineStatusProvider).offline) {
+    return const NewForYouData(albums: [], isFallback: false);
+  }
 
   final rawNewAlbums = await service.getNewAlbums(limit: 20);
   final twoWeeksAgo = DateTime.now().subtract(const Duration(days: 14));
@@ -79,6 +83,8 @@ final newAlbumsProvider = FutureProvider<NewForYouData>((ref) async {
 // ---------------------------------------------------------------------------
 
 final homeAlbumsProvider = Provider<AsyncValue<List<JellyfinAlbum>>>((ref) {
+  // Server-only row: hidden while the server is unreachable.
+  if (ref.watch(offlineStatusProvider).offline) return const AsyncData([]);
   final albumsAsync = ref.watch(albumsProvider);
   return albumsAsync.whenData((albums) {
     if (albums.isEmpty) return [];
@@ -121,7 +127,11 @@ final homeGenreMixesProvider = FutureProvider<List<String>>((ref) async {
   final playlistService = ref.watch(playlistServiceProvider);
   final topListened = await playlistService.getTopListenedGenres(limit: 8);
 
-  final tracks = ref.watch(tracksProvider).valueOrNull ?? [];
+  // Offline: only genres that have at least one downloaded track.
+  final offline = ref.watch(offlineStatusProvider).offline;
+  final tracks = offline
+      ? await ref.watch(downloadedTracksProvider.future)
+      : ref.watch(tracksProvider).valueOrNull ?? [];
   final genreCounts = <String, int>{};
   for (final t in tracks) {
     for (final g in t.genres) {

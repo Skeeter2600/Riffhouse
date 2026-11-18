@@ -173,6 +173,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider);
     final albumsAsync = ref.watch(homeAlbumsProvider);
+    final offline = ref.watch(offlineStatusProvider).offline;
 
     final isSearching = _searchQuery.trim().isNotEmpty || _searchFocusNode.hasFocus;
 
@@ -275,7 +276,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             if (_searchQuery.trim().isNotEmpty)
               ..._buildSearchSlivers()
             else
-              ..._buildLibrarySlivers(context, albumsAsync),
+              ..._buildLibrarySlivers(context, albumsAsync, offline),
           ],
         ),
         ),
@@ -420,7 +421,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   List<Widget> _buildLibrarySlivers(
-      BuildContext context, AsyncValue<List<JellyfinAlbum>> albumsAsync) {
+      BuildContext context, AsyncValue<List<JellyfinAlbum>> albumsAsync,
+      bool offline) {
     return [
       // â”€â”€ Smart Mixes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       SliverToBoxAdapter(
@@ -492,6 +494,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 8)),
 
           // â”€â”€ Albums â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+          if (!offline) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -551,6 +554,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
           ),
+          ],
 
           const SliverToBoxAdapter(child: SizedBox(height: 80)),
     ];

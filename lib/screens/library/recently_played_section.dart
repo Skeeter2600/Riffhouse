@@ -38,7 +38,25 @@ class _RecentlyPlayedSection extends ConsumerWidget {
             lastPlayedAt: DateTime(2000))));
     }
 
-    final displayItems = hasLocalHistory ? recentItems : fallbackItems;
+    var displayItems = hasLocalHistory ? recentItems : fallbackItems;
+    if (ref.watch(offlineStatusProvider).offline) {
+      final downloaded = ref.watch(downloadedTracksProvider).valueOrNull ?? [];
+      final downloadedIds = {for (final t in downloaded) t.id};
+      final downloadedAlbumIds = {for (final t in downloaded) t.albumId};
+      final registry = ref.watch(downloadRegistryProvider);
+      displayItems = filterRecentlyPlayedOffline(
+        displayItems,
+        hasPlayable: (item) => switch (item.type) {
+          RecentlyPlayedType.track => downloadedIds.contains(item.id),
+          RecentlyPlayedType.album => downloadedAlbumIds.contains(item.id),
+          RecentlyPlayedType.playlist => registry
+              .playlistTrackIds(item.id)
+              .any(downloadedIds.contains),
+          RecentlyPlayedType.mix => true,
+          RecentlyPlayedType.artist => false,
+        },
+      );
+    }
     final sectionLabel = hasLocalHistory ? 'Recently Played' : 'Your Library';
     final sectionSubtitle = hasLocalHistory ? 'Jump back in' : 'Your music collection';
 
