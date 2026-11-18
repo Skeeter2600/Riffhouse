@@ -73,12 +73,16 @@ class _ShellScaffoldState extends ConsumerState<_ShellScaffold> {
         body: Stack(
           children: [
             widget.navigationShell,
+            // Top-centre: tab app bars keep actions at the right. Ignores
+            // pointers so it never swallows a tap.
             const SafeArea(
-              child: Align(
-                alignment: Alignment.topRight,
-                child: Padding(
-                  padding: EdgeInsets.only(top: 4, right: 8),
-                  child: OfflineBadge(),
+              child: IgnorePointer(
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: OfflineBadge(),
+                  ),
                 ),
               ),
             ),
