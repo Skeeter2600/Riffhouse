@@ -2,6 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../offline/connectivity_monitor.dart';
 import '../models/jellyfin_models.dart';
+import '../models/podcast_episode.dart';
+import '../offline/offline_search.dart';
+import 'library_provider.dart';
+import 'podcast_provider.dart';
 import '../offline/download_registry.dart';
 import '../offline/playability.dart';
 
@@ -72,4 +76,25 @@ final playabilityProvider = Provider<Playability>((ref) {
     serverReachable: () => status.serverReachable,
     internetAvailable: () => status.internetAvailable,
   );
+});
+
+/// Offline search over downloaded content, shared by both search surfaces.
+final offlineSearchProvider =
+    FutureProvider.family<OfflineSearchResult, String>((ref, query) async {
+  final status = ref.watch(offlineStatusProvider);
+  final tracks = await ref.watch(downloadedTracksProvider.future);
+  final playlists = await ref.watch(playlistsProvider.future);
+  final episodes = status.internetAvailable
+      ? (ref.watch(recentEpisodesProvider).valueOrNull ?? const [])
+      : const <PodcastEpisode>[];
+  final inputs = buildOfflineSearchInputs(
+    downloadedTracks: tracks,
+    offlinePlaylists: playlists,
+    loadedFeedEpisodes: episodes,
+    internetAvailable: status.internetAvailable,
+  );
+  return searchOffline(query,
+      tracks: inputs.tracks,
+      playlists: inputs.playlists,
+      episodes: inputs.episodes);
 });

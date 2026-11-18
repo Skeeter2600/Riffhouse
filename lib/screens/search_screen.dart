@@ -7,7 +7,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/jellyfin_models.dart';
+import '../models/podcast_episode.dart';
 import '../providers/auth_provider.dart';
+import '../providers/offline_provider.dart';
+import '../widgets/episode_result_tile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/track_card.dart';
 import '../widgets/art_placeholder.dart';
@@ -18,12 +21,15 @@ class _SearchResults {
   final List<JellyfinTrack> tracks;
   final List<JellyfinAlbum> albums;
   final List<JellyfinArtist> artists;
+  final List<PodcastEpisode> episodes;
   const _SearchResults({
     this.tracks = const [],
     this.albums = const [],
     this.artists = const [],
+    this.episodes = const [],
   });
-  bool get isEmpty => tracks.isEmpty && albums.isEmpty && artists.isEmpty;
+  bool get isEmpty =>
+      tracks.isEmpty && albums.isEmpty && artists.isEmpty && episodes.isEmpty;
 }
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
@@ -66,6 +72,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _runSearch(String query) async {
+    if (ref.read(offlineStatusProvider).offline) {
+      setState(() => _isSearching = true);
+      final r = await ref.read(offlineSearchProvider(query).future);
+      if (mounted) {
+        setState(() {
+          _isSearching = false;
+          _results = _SearchResults(
+            tracks: r.tracks,
+            albums: r.albums,
+            artists: r.artists,
+            episodes: r.episodes,
+          );
+        });
+      }
+      return;
+    }
+
     final service = ref.read(musicServiceProvider);
     if (service == null) return;
 
@@ -174,6 +197,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
         if (_results.artists.isNotEmpty) ...[
           _sectionHeader('Artists', _results.artists.length),
           ..._results.artists.map((a) => _ArtistResultTile(artist: a)),
+        ],
+
+        // Episodes (offline search only)
+        if (_results.episodes.isNotEmpty) ...[
+          _sectionHeader('Episodes', _results.episodes.length),
+          ..._results.episodes.map((e) => EpisodeResultTile(episode: e)),
         ],
 
         const SizedBox(height: 80),

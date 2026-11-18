@@ -10,6 +10,8 @@ import '../models/jellyfin_models.dart';
 import '../models/podcast_episode.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
+import '../widgets/episode_result_tile.dart';
 import '../providers/podcast_provider.dart';
 import '../audio/queue_notifier.dart';
 import '../theme/app_theme.dart';
@@ -44,6 +46,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   List<JellyfinAlbum> _matchedAlbums = [];
   List<JellyfinArtist> _matchedArtists = [];
   List<String> _matchedGenres = [];
+  List<PodcastEpisode> _matchedEpisodes = [];
 
   String _greeting() {
     final hour = DateTime.now().hour;
@@ -80,6 +83,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _matchedAlbums = [];
         _matchedArtists = [];
         _matchedGenres = [];
+        _matchedEpisodes = [];
       });
       return;
     }
@@ -117,8 +121,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       List<JellyfinTrack> tracks = [];
       List<JellyfinAlbum> albums = [];
       List<JellyfinArtist> artists = [];
+      List<PodcastEpisode> episodes = [];
 
-      if (service != null) {
+      if (ref.read(offlineStatusProvider).offline) {
+        final r = await ref.read(offlineSearchProvider(query).future);
+        tracks = r.tracks.take(10).toList();
+        albums = r.albums.take(10).toList();
+        artists = r.artists.take(10).toList();
+        episodes = r.episodes.take(10).toList();
+      } else if (service != null) {
         final results = await Future.wait([
           service.searchTracks(query),
           service.searchAlbums(query),
@@ -137,6 +148,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           _matchedAlbums = albums;
           _matchedArtists = artists;
           _matchedGenres = filteredGenres;
+          _matchedEpisodes = episodes;
         });
       }
     } catch (_) {
@@ -167,6 +179,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             _matchedAlbums = [];
             _matchedArtists = [];
             _matchedGenres = [];
+            _matchedEpisodes = [];
           });
           _searchFocusNode.unfocus();
         }
@@ -284,7 +297,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _matchedPlaylists.isNotEmpty ||
         _matchedTracks.isNotEmpty ||
         _matchedAlbums.isNotEmpty ||
-        _matchedArtists.isNotEmpty;
+        _matchedArtists.isNotEmpty ||
+        _matchedEpisodes.isNotEmpty;
 
     if (!hasResults) {
       return [
@@ -373,6 +387,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         delegate: SliverChildBuilderDelegate(
           (context, i) => _ArtistResultTile(artist: _matchedArtists[i]),
           childCount: _matchedArtists.length,
+        ),
+      ));
+    }
+
+    // 5. Episodes (offline search only)
+    if (_matchedEpisodes.isNotEmpty) {
+      slivers.add(SliverToBoxAdapter(
+        child: _sectionHeader(context, 'Episodes (${_matchedEpisodes.length})'),
+      ));
+      slivers.add(SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => EpisodeResultTile(episode: _matchedEpisodes[i]),
+          childCount: _matchedEpisodes.length,
         ),
       ));
     }
