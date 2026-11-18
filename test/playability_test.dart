@@ -66,6 +66,7 @@ void main() {
 
   testWidgets('badge hidden online, shown offline', (tester) async {
     Future<void> pump(OfflineStatus s) => tester.pumpWidget(ProviderScope(
+          key: UniqueKey(),
           overrides: [
             offlineStatusProvider.overrideWith(() => _FixedStatus(s)),
           ],
