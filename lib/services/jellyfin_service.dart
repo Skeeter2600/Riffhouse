@@ -99,8 +99,16 @@ class JellyfinService extends MusicService {
   /// MediaBrowser authorization header value.
   String get _authHeader => _authorization(accessToken);
 
+  /// Jellyfin 10.11+ ignores `X-Emby-Authorization` unless legacy auth is
+  /// switched on, so it gets the standard header; Emby keeps its own.
+  static String _authHeaderName(ServerType type) =>
+      type == ServerType.emby ? 'X-Emby-Authorization' : 'Authorization';
+
+  /// Same split for tokens in URLs: Jellyfin's `ApiKey`, Emby's `api_key`.
+  String get _tokenParam => type == ServerType.emby ? 'api_key' : 'ApiKey';
+
   Map<String, String> get _headers => {
-        'X-Emby-Authorization': _authHeader,
+        _authHeaderName(type): _authHeader,
       };
 
   // ---------------------------------------------------------------------------
@@ -124,7 +132,7 @@ class JellyfinService extends MusicService {
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
-          'X-Emby-Authorization': _authorization(),
+          _authHeaderName(type): _authorization(),
         },
       ),
     );
@@ -807,7 +815,7 @@ class JellyfinService extends MusicService {
   /// Returns the streaming URL for a given track ID.
   @override
   String getStreamUrl(String trackId) =>
-      '$_root/Audio/$trackId/stream?static=true&api_key=$accessToken';
+      '$_root/Audio/$trackId/stream?static=true&$_tokenParam=$accessToken';
 
   /// Returns the primary image URL for an item (includes api_key for unauthenticated fetchers like Android Auto).
   @override
