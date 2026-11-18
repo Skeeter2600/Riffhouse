@@ -655,7 +655,8 @@ class PlaylistService {
       await db.transaction(() async {
         await registry.storePlaylistTrackIds(id, name, trackIds);
         await db.addPendingChange(PendingChangeSync.createPlaylist,
-            {'localId': id, 'name': name, 'trackIds': trackIds});
+            {'localId': id, 'name': name, 'trackIds': trackIds},
+            owner: MusicService.ownerOf(musicService));
       });
       await registry.pinTracks(trackIds);
       await registry.setSets(
@@ -715,7 +716,8 @@ class PlaylistService {
     final offline = _offline;
     if (!offline &&
         !playlistId.startsWith(PendingChangeSync.localPrefix) &&
-        !(await PendingChangeSync.pendingPlaylistIds(db))
+        !(await PendingChangeSync.pendingPlaylistIds(
+                db, MusicService.ownerOf(musicService)))
             .contains(playlistId)) {
       return false;
     }
@@ -724,7 +726,8 @@ class PlaylistService {
           ? await _addToStoredList(playlistId, trackId)
           : await _removeFromStoredList(playlistId, trackId);
       await db.addPendingChange(
-          kind, {'playlistId': playlistId, 'trackId': trackId});
+          kind, {'playlistId': playlistId, 'trackId': trackId},
+          owner: MusicService.ownerOf(musicService));
     });
     if (!offline) unawaited(PendingChangeSync.flush(musicService, db));
     return true;
@@ -752,8 +755,15 @@ class PlaylistService {
         .storePlaylistTrackIds(playlistId, existing.name, edit(ids));
   }
 
-  /// Deletes a playlist from the server and local database.
+  /// Deletes a playlist from the server and local database. A playlist made
+  /// offline and not sent yet is only forgotten locally.
   Future<bool> deletePlaylist(String playlistId) async {
+    playlistId = PendingChangeSync.serverIdFor(playlistId);
+    if (playlistId.startsWith(PendingChangeSync.localPrefix)) {
+      await PendingChangeSync.discardLocalPlaylist(db, playlistId);
+      await LocalCoverStore.remove(musicService, playlistId);
+      return true;
+    }
     final success = await musicService.deletePlaylist(playlistId);
     if (success) {
       await db.deleteLocalPlaylist(playlistId);

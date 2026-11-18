@@ -182,6 +182,12 @@ abstract class MusicService {
 
   // ---- Construction --------------------------------------------------------
 
+  /// Identifies the account [service] is signed in to: server type, address
+  /// and user. Data kept per account (likes, queued offline changes) is
+  /// tagged with it.
+  static String ownerOf(MusicService service) => '${service.type.id}|'
+      '${normalizeUrl(service.serverUrl)}|${service.userId}';
+
   /// Adds a scheme if the user left it out and makes sure the address ends
   /// with a slash.
   static String normalizeUrl(String serverUrl) {

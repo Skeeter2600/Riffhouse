@@ -16,6 +16,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeService extends Fake implements MusicService {
   @override
+  ServerType get type => ServerType.jellyfin;
+  @override
+  String get serverUrl => 'http://s';
+  @override
+  String get userId => 'u1';
+
+  @override
   Future<List<JellyfinTrack>> getPlaylistTracks(String playlistId,
           {bool throwOnError = false}) async =>
       [];

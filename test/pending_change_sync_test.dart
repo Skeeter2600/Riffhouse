@@ -20,6 +20,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Records every server call. Each behaviour can be swapped per test.
 class _FakeServer extends Fake implements MusicService {
+  _FakeServer([this.userId = 'u1']);
+
   final calls = <String>[];
   int createCount = 0;
   bool reachable = true;
@@ -37,7 +39,7 @@ class _FakeServer extends Fake implements MusicService {
   @override
   String get accessToken => 'token';
   @override
-  String get userId => 'u1';
+  final String userId;
   @override
   bool get isSignedIn => true;
 
@@ -208,7 +210,9 @@ void main() {
 
     // The new table exists and works.
     expect(await old.getPendingChanges(), isEmpty);
-    final id = await old.addPendingChange('favorite', {'trackId': 't1', 'value': true});
+    final id = await old.addPendingChange(
+        'favorite', {'trackId': 't1', 'value': true},
+        owner: 'jellyfin|http://s/|u1');
     expect((await old.getPendingChanges()).single.id, id);
     final version = await old
         .customSelect('PRAGMA user_version')
@@ -409,5 +413,52 @@ void main() {
     server.onAdd = (_, __) => false;
     expect(await playlists.addTrackToPlaylist('p1', 't9'), isFalse);
     expect(registry.playlistTrackIds('p1'), ['t2']);
+  });
+
+  test('changes queued under one account are only sent to that account',
+      () async {
+    offline = true;
+    final id = await playlists.createPlaylistOnServer('Road', ['t1']);
+    expect(await FavoritesStore.setFavorite(server, 't7', true), isTrue);
+    offline = false;
+
+    final other = _FakeServer('u2');
+    await PendingChangeSync.flush(other, db);
+    expect(other.calls, isEmpty);
+    expect(await pending(), hasLength(2));
+    expect(await db.getLocalPlaylist(id!), isNotNull);
+
+    await PendingChangeSync.flush(server, db);
+    expect(server.calls, ['create:Road:t1', 'favorite:t7:true']);
+    expect(await pending(), isEmpty);
+  });
+
+  test('deleting a playlist made offline drops it and its queued edits',
+      () async {
+    offline = true;
+    final id = await playlists.createPlaylistOnServer('Road', ['t1']);
+    await playlists.addTrackToPlaylist(id!, 't2');
+    await playlists.addTrackToPlaylist('p1', 't3');
+
+    expect(await playlists.deletePlaylist(id), isTrue);
+    expect(await db.getLocalPlaylist(id), isNull);
+    expect(registry.downloadedPlaylistIds, isNot(contains(id)));
+    expect(registry.playlistTrackIds(id), isEmpty);
+    expect(await pending(), [
+      ['addTrack', {'playlistId': 'p1', 'trackId': 't3'}],
+    ]);
+    expect(server.calls, isEmpty);
+  });
+
+  test('a change of an unknown kind is dropped, not blocking the rest',
+      () async {
+    await db.addPendingChange('mystery', {'x': 1},
+        owner: MusicService.ownerOf(server));
+    offline = true;
+    await FavoritesStore.setFavorite(server, 't1', true);
+    offline = false;
+    await PendingChangeSync.flush(server, db);
+    expect(server.calls, ['favorite:t1:true']);
+    expect(await pending(), isEmpty);
   });
 }

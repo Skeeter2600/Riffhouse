@@ -160,8 +160,7 @@ class AuthNotifier extends StateNotifier<JellyfinUser?> {
   Future<void> _forgetLibraryOfOtherAccount(MusicService service) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final owner = '${service.type.id}|'
-          '${MusicService.normalizeUrl(service.serverUrl)}|${service.userId}';
+      final owner = MusicService.ownerOf(service);
       final previous = prefs.getString(_libraryOwnerKey);
       // No record yet: an install from before this was tracked, signing back
       // in to what is almost certainly the same account.

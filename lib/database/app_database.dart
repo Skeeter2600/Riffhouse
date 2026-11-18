@@ -72,6 +72,10 @@ class PendingChanges extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get kind => text()();
   TextColumn get payloadJson => text()();
+
+  /// The account the change was made in (`MusicService.ownerOf`); it is
+  /// only ever sent to that account.
+  TextColumn get owner => text()();
   DateTimeColumn get createdAt => dateTime()();
 }
 
@@ -232,15 +236,22 @@ class AppDatabase extends _$AppDatabase {
 
   // ── PendingChanges ──────────────────────────────────────────────────────────
 
-  Future<int> addPendingChange(String kind, Map<String, dynamic> payload) =>
+  Future<int> addPendingChange(String kind, Map<String, dynamic> payload,
+          {required String owner}) =>
       into(pendingChanges).insert(PendingChangesCompanion.insert(
         kind: kind,
         payloadJson: jsonEncode(payload),
+        owner: owner,
         createdAt: DateTime.now(),
       ));
 
-  Future<List<PendingChange>> getPendingChanges() =>
-      (select(pendingChanges)..orderBy([(t) => OrderingTerm.asc(t.id)])).get();
+  /// Queued changes, oldest first; only [owner]'s when given.
+  Future<List<PendingChange>> getPendingChanges({String? owner}) {
+    final query = select(pendingChanges)
+      ..orderBy([(t) => OrderingTerm.asc(t.id)]);
+    if (owner != null) query.where((t) => t.owner.equals(owner));
+    return query.get();
+  }
 
   Future<void> deletePendingChange(int id) =>
       (delete(pendingChanges)..where((t) => t.id.equals(id))).go();

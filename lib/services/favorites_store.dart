@@ -35,9 +35,6 @@ class FavoritesStore {
   /// Changes whenever a like is added, removed or re-read from the server.
   static final ValueNotifier<int> revision = ValueNotifier(0);
 
-  static String _ownerOf(MusicService service) => '${service.type.id}|'
-      '${MusicService.normalizeUrl(service.serverUrl)}|${service.userId}';
-
   static bool isFavorite(String trackId) => _ids.contains(trackId);
 
   /// Id and name of the playlist made up of the liked tracks. It is built on
@@ -65,7 +62,9 @@ class FavoritesStore {
   /// account are not used.
   static Future<void> load(MusicService? service) async {
     _ids.clear();
-    _owner = (service == null || !service.isSignedIn) ? null : _ownerOf(service);
+    _owner = (service == null || !service.isSignedIn)
+        ? null
+        : MusicService.ownerOf(service);
     if (_owner != null) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -84,13 +83,13 @@ class FavoritesStore {
   /// to be sent (they are sent first).
   static Future<void> sync(MusicService service) async {
     if (!service.isSignedIn) return;
-    final owner = _ownerOf(service);
+    final owner = MusicService.ownerOf(service);
     if (_owner != owner) await load(service);
 
     final db = pendingDb;
-    if (db != null && await PendingChangeSync.hasPendingFavorites(db)) {
+    if (db != null && await PendingChangeSync.hasPendingFavorites(db, owner)) {
       await PendingChangeSync.flush(service, db);
-      if (await PendingChangeSync.hasPendingFavorites(db)) return;
+      if (await PendingChangeSync.hasPendingFavorites(db, owner)) return;
     }
 
     final remote = await service.getFavoriteTrackIds();
@@ -114,7 +113,7 @@ class FavoritesStore {
     bool favorite,
   ) async {
     if (!service.isSignedIn) return false;
-    final owner = _ownerOf(service);
+    final owner = MusicService.ownerOf(service);
     if (_owner != owner) await load(service);
     if (_ids.contains(trackId) == favorite) return true;
 
@@ -127,9 +126,10 @@ class FavoritesStore {
     final db = pendingDb;
     if (db != null) {
       final offline = isOffline();
-      if (offline || await PendingChangeSync.hasPendingFavorites(db)) {
+      if (offline || await PendingChangeSync.hasPendingFavorites(db, owner)) {
         await db.addPendingChange(PendingChangeSync.favorite,
-            {'trackId': trackId, 'value': favorite});
+            {'trackId': trackId, 'value': favorite},
+            owner: owner);
         await _persist();
         if (!offline) unawaited(PendingChangeSync.flush(service, db));
         return true;

@@ -1900,6 +1900,11 @@ class $PendingChangesTable extends PendingChanges
   late final GeneratedColumn<String> payloadJson = GeneratedColumn<String>(
       'payload_json', aliasedName, false,
       type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _ownerMeta = const VerificationMeta('owner');
+  @override
+  late final GeneratedColumn<String> owner = GeneratedColumn<String>(
+      'owner', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
   static const VerificationMeta _createdAtMeta =
       const VerificationMeta('createdAt');
   @override
@@ -1907,7 +1912,8 @@ class $PendingChangesTable extends PendingChanges
       'created_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
   @override
-  List<GeneratedColumn> get $columns => [id, kind, payloadJson, createdAt];
+  List<GeneratedColumn> get $columns =>
+      [id, kind, payloadJson, owner, createdAt];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -1935,6 +1941,12 @@ class $PendingChangesTable extends PendingChanges
     } else if (isInserting) {
       context.missing(_payloadJsonMeta);
     }
+    if (data.containsKey('owner')) {
+      context.handle(
+          _ownerMeta, owner.isAcceptableOrUnknown(data['owner']!, _ownerMeta));
+    } else if (isInserting) {
+      context.missing(_ownerMeta);
+    }
     if (data.containsKey('created_at')) {
       context.handle(_createdAtMeta,
           createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
@@ -1956,6 +1968,8 @@ class $PendingChangesTable extends PendingChanges
           .read(DriftSqlType.string, data['${effectivePrefix}kind'])!,
       payloadJson: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}payload_json'])!,
+      owner: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}owner'])!,
       createdAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
     );
@@ -1971,11 +1985,16 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
   final int id;
   final String kind;
   final String payloadJson;
+
+  /// The account the change was made in (`MusicService.ownerOf`); it is
+  /// only ever sent to that account.
+  final String owner;
   final DateTime createdAt;
   const PendingChange(
       {required this.id,
       required this.kind,
       required this.payloadJson,
+      required this.owner,
       required this.createdAt});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1983,6 +2002,7 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
     map['id'] = Variable<int>(id);
     map['kind'] = Variable<String>(kind);
     map['payload_json'] = Variable<String>(payloadJson);
+    map['owner'] = Variable<String>(owner);
     map['created_at'] = Variable<DateTime>(createdAt);
     return map;
   }
@@ -1992,6 +2012,7 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
       id: Value(id),
       kind: Value(kind),
       payloadJson: Value(payloadJson),
+      owner: Value(owner),
       createdAt: Value(createdAt),
     );
   }
@@ -2003,6 +2024,7 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
       id: serializer.fromJson<int>(json['id']),
       kind: serializer.fromJson<String>(json['kind']),
       payloadJson: serializer.fromJson<String>(json['payloadJson']),
+      owner: serializer.fromJson<String>(json['owner']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
     );
   }
@@ -2013,16 +2035,22 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
       'id': serializer.toJson<int>(id),
       'kind': serializer.toJson<String>(kind),
       'payloadJson': serializer.toJson<String>(payloadJson),
+      'owner': serializer.toJson<String>(owner),
       'createdAt': serializer.toJson<DateTime>(createdAt),
     };
   }
 
   PendingChange copyWith(
-          {int? id, String? kind, String? payloadJson, DateTime? createdAt}) =>
+          {int? id,
+          String? kind,
+          String? payloadJson,
+          String? owner,
+          DateTime? createdAt}) =>
       PendingChange(
         id: id ?? this.id,
         kind: kind ?? this.kind,
         payloadJson: payloadJson ?? this.payloadJson,
+        owner: owner ?? this.owner,
         createdAt: createdAt ?? this.createdAt,
       );
   PendingChange copyWithCompanion(PendingChangesCompanion data) {
@@ -2031,6 +2059,7 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
       kind: data.kind.present ? data.kind.value : this.kind,
       payloadJson:
           data.payloadJson.present ? data.payloadJson.value : this.payloadJson,
+      owner: data.owner.present ? data.owner.value : this.owner,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
   }
@@ -2041,13 +2070,14 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
           ..write('id: $id, ')
           ..write('kind: $kind, ')
           ..write('payloadJson: $payloadJson, ')
+          ..write('owner: $owner, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, kind, payloadJson, createdAt);
+  int get hashCode => Object.hash(id, kind, payloadJson, owner, createdAt);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -2055,6 +2085,7 @@ class PendingChange extends DataClass implements Insertable<PendingChange> {
           other.id == this.id &&
           other.kind == this.kind &&
           other.payloadJson == this.payloadJson &&
+          other.owner == this.owner &&
           other.createdAt == this.createdAt);
 }
 
@@ -2062,31 +2093,37 @@ class PendingChangesCompanion extends UpdateCompanion<PendingChange> {
   final Value<int> id;
   final Value<String> kind;
   final Value<String> payloadJson;
+  final Value<String> owner;
   final Value<DateTime> createdAt;
   const PendingChangesCompanion({
     this.id = const Value.absent(),
     this.kind = const Value.absent(),
     this.payloadJson = const Value.absent(),
+    this.owner = const Value.absent(),
     this.createdAt = const Value.absent(),
   });
   PendingChangesCompanion.insert({
     this.id = const Value.absent(),
     required String kind,
     required String payloadJson,
+    required String owner,
     required DateTime createdAt,
   })  : kind = Value(kind),
         payloadJson = Value(payloadJson),
+        owner = Value(owner),
         createdAt = Value(createdAt);
   static Insertable<PendingChange> custom({
     Expression<int>? id,
     Expression<String>? kind,
     Expression<String>? payloadJson,
+    Expression<String>? owner,
     Expression<DateTime>? createdAt,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (kind != null) 'kind': kind,
       if (payloadJson != null) 'payload_json': payloadJson,
+      if (owner != null) 'owner': owner,
       if (createdAt != null) 'created_at': createdAt,
     });
   }
@@ -2095,11 +2132,13 @@ class PendingChangesCompanion extends UpdateCompanion<PendingChange> {
       {Value<int>? id,
       Value<String>? kind,
       Value<String>? payloadJson,
+      Value<String>? owner,
       Value<DateTime>? createdAt}) {
     return PendingChangesCompanion(
       id: id ?? this.id,
       kind: kind ?? this.kind,
       payloadJson: payloadJson ?? this.payloadJson,
+      owner: owner ?? this.owner,
       createdAt: createdAt ?? this.createdAt,
     );
   }
@@ -2116,6 +2155,9 @@ class PendingChangesCompanion extends UpdateCompanion<PendingChange> {
     if (payloadJson.present) {
       map['payload_json'] = Variable<String>(payloadJson.value);
     }
+    if (owner.present) {
+      map['owner'] = Variable<String>(owner.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<DateTime>(createdAt.value);
     }
@@ -2128,6 +2170,7 @@ class PendingChangesCompanion extends UpdateCompanion<PendingChange> {
           ..write('id: $id, ')
           ..write('kind: $kind, ')
           ..write('payloadJson: $payloadJson, ')
+          ..write('owner: $owner, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
         .toString();
@@ -3117,6 +3160,7 @@ typedef $$PendingChangesTableCreateCompanionBuilder = PendingChangesCompanion
   Value<int> id,
   required String kind,
   required String payloadJson,
+  required String owner,
   required DateTime createdAt,
 });
 typedef $$PendingChangesTableUpdateCompanionBuilder = PendingChangesCompanion
@@ -3124,6 +3168,7 @@ typedef $$PendingChangesTableUpdateCompanionBuilder = PendingChangesCompanion
   Value<int> id,
   Value<String> kind,
   Value<String> payloadJson,
+  Value<String> owner,
   Value<DateTime> createdAt,
 });
 
@@ -3144,6 +3189,9 @@ class $$PendingChangesTableFilterComposer
 
   ColumnFilters<String> get payloadJson => $composableBuilder(
       column: $table.payloadJson, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get owner => $composableBuilder(
+      column: $table.owner, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnFilters(column));
@@ -3167,6 +3215,9 @@ class $$PendingChangesTableOrderingComposer
   ColumnOrderings<String> get payloadJson => $composableBuilder(
       column: $table.payloadJson, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get owner => $composableBuilder(
+      column: $table.owner, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get createdAt => $composableBuilder(
       column: $table.createdAt, builder: (column) => ColumnOrderings(column));
 }
@@ -3188,6 +3239,9 @@ class $$PendingChangesTableAnnotationComposer
 
   GeneratedColumn<String> get payloadJson => $composableBuilder(
       column: $table.payloadJson, builder: (column) => column);
+
+  GeneratedColumn<String> get owner =>
+      $composableBuilder(column: $table.owner, builder: (column) => column);
 
   GeneratedColumn<DateTime> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -3223,24 +3277,28 @@ class $$PendingChangesTableTableManager extends RootTableManager<
             Value<int> id = const Value.absent(),
             Value<String> kind = const Value.absent(),
             Value<String> payloadJson = const Value.absent(),
+            Value<String> owner = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
           }) =>
               PendingChangesCompanion(
             id: id,
             kind: kind,
             payloadJson: payloadJson,
+            owner: owner,
             createdAt: createdAt,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
             required String kind,
             required String payloadJson,
+            required String owner,
             required DateTime createdAt,
           }) =>
               PendingChangesCompanion.insert(
             id: id,
             kind: kind,
             payloadJson: payloadJson,
+            owner: owner,
             createdAt: createdAt,
           ),
           withReferenceMapper: (p0) => p0

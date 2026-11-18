@@ -110,6 +110,15 @@ class DownloadRegistry {
     }
   }
 
+  /// Drops a playlist's stored list, name and downloaded mark from memory
+  /// (the caller deletes its `LocalPlaylists` row).
+  Future<void> forgetPlaylist(String playlistId) async {
+    _lists.remove(playlistId);
+    _names.remove(playlistId);
+    await setSets(
+        playlists: {..._playlists.where((id) => id != playlistId)});
+  }
+
   Set<String> get _wantedIds => {
         ..._pinned,
         for (final id in _playlists) ...playlistTrackIds(id),

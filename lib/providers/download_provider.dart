@@ -561,7 +561,8 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
     // Playlists made or edited offline whose changes are not on the server
     // yet keep their stored list; the server's would be out of date.
-    final pending = await PendingChangeSync.pendingPlaylistIds(registry.db);
+    final pending = await PendingChangeSync.pendingPlaylistIds(
+        registry.db, MusicService.ownerOf(service));
     for (final plId in state.downloadedPlaylistIds) {
       if (pending.contains(plId) ||
           plId.startsWith(PendingChangeSync.localPrefix)) {
