@@ -268,11 +268,11 @@ class AlbumsNotifier extends AsyncNotifier<List<JellyfinAlbum>> {
   }
 
   Future<List<JellyfinAlbum>> _fromDownloads() async => albumsFromTracks(
-      await ref.read(downloadRegistryProvider).downloadedTracks());
+      await ref.read(downloadedTracksProvider.future));
 
   Future<void> refresh() async {
     if (ref.read(playabilityProvider).offline) {
-      state = AsyncData(await _fromDownloads());
+      state = await AsyncValue.guard(_fromDownloads);
       return;
     }
     final service = ref.read(musicServiceProvider);
@@ -302,11 +302,11 @@ class ArtistsNotifier extends AsyncNotifier<List<JellyfinArtist>> {
   }
 
   Future<List<JellyfinArtist>> _fromDownloads() async => artistsFromTracks(
-      await ref.read(downloadRegistryProvider).downloadedTracks());
+      await ref.read(downloadedTracksProvider.future));
 
   Future<void> refresh() async {
     if (ref.read(playabilityProvider).offline) {
-      state = AsyncData(await _fromDownloads());
+      state = await AsyncValue.guard(_fromDownloads);
       return;
     }
     final service = ref.read(musicServiceProvider);
@@ -393,7 +393,7 @@ class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
 
   Future<void> refresh() async {
     if (ref.read(playabilityProvider).offline) {
-      state = AsyncData(await _fromDownloads());
+      state = await AsyncValue.guard(_fromDownloads);
       return;
     }
     state = const AsyncLoading();
@@ -443,8 +443,7 @@ final playlistsProvider =
 final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
     (ref, albumId) async {
   if (ref.watch(playabilityProvider).offline) {
-    final downloaded =
-        await ref.read(downloadRegistryProvider).downloadedTracks();
+    final downloaded = await ref.read(downloadedTracksProvider.future);
     return List<JellyfinTrack>.unmodifiable(
         downloaded.where((t) => t.albumId == albumId));
   }
@@ -467,8 +466,7 @@ final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
 final artistAlbumsProvider =
     FutureProvider.family<List<JellyfinAlbum>, String>((ref, artistId) async {
   if (ref.watch(playabilityProvider).offline) {
-    final downloaded =
-        await ref.read(downloadRegistryProvider).downloadedTracks();
+    final downloaded = await ref.read(downloadedTracksProvider.future);
     return albumsFromTracks(tracksForArtist(artistId, downloaded));
   }
   final service = ref.watch(musicServiceProvider);
@@ -479,8 +477,7 @@ final artistAlbumsProvider =
 final artistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>((ref, artistId) async {
   if (ref.watch(playabilityProvider).offline) {
-    final downloaded =
-        await ref.read(downloadRegistryProvider).downloadedTracks();
+    final downloaded = await ref.read(downloadedTracksProvider.future);
     return List<JellyfinTrack>.unmodifiable(
         tracksForArtist(artistId, downloaded));
   }
@@ -500,7 +497,7 @@ final playlistTracksProvider =
   if (ref.watch(playabilityProvider).offline) {
     final registry = ref.read(downloadRegistryProvider);
     final byId = {
-      for (final t in await registry.downloadedTracks()) t.id: t,
+      for (final t in await ref.read(downloadedTracksProvider.future)) t.id: t,
     };
     return List<JellyfinTrack>.unmodifiable([
       for (final id in registry.playlistTrackIds(playlistId))

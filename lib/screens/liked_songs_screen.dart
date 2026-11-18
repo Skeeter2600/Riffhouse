@@ -10,11 +10,6 @@ import '../services/favorites_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/track_card.dart';
 
-final _downloadedTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
-  ref.watch(playabilityProvider);
-  return ref.read(downloadRegistryProvider).downloadedTracks();
-});
-
 /// The songs the user has liked, as a playlist that fills itself.
 class LikedSongsScreen extends ConsumerWidget {
   const LikedSongsScreen({super.key});
@@ -37,7 +32,7 @@ class LikedSongsScreen extends ConsumerWidget {
     final offline = ref.watch(playabilityProvider).offline;
     // Offline, only deliberately downloaded songs can play.
     final library = offline
-        ? ref.watch(_downloadedTracksProvider).valueOrNull ?? const []
+        ? ref.watch(downloadedTracksProvider).valueOrNull ?? const []
         : ref.watch(tracksProvider).valueOrNull ?? const [];
 
     return Scaffold(

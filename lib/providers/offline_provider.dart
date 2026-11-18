@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../offline/connectivity_monitor.dart';
+import '../models/jellyfin_models.dart';
 import '../offline/download_registry.dart';
 import '../offline/playability.dart';
 
@@ -53,6 +54,13 @@ final downloadRegistryRevisionProvider = Provider<int>((ref) {
   revision.addListener(bump);
   ref.onDispose(() => revision.removeListener(bump));
   return revision.value;
+});
+
+/// Tracks the user downloaded, refreshed when connectivity or the downloaded
+/// set changes. Shared by the offline library lists.
+final downloadedTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
+  ref.watch(playabilityProvider);
+  return ref.read(downloadRegistryProvider).downloadedTracks();
 });
 
 /// A [Playability] that rebuilds its dependants when connectivity or the
