@@ -250,6 +250,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         playbackState.add(playbackState.value.copyWith(
           processingState: AudioProcessingState.error,
         ));
+        // Failed because the server or internet went away: move on.
+        unawaited(_skipIfUnplayable(_currentIndex));
       },
     );
 
@@ -303,13 +305,30 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       }
     });
 
-    // Connectivity changes can make the current item unplayable (podcasts
-    // follow the internet, music follows the server).
+    // An episode the player moved on from by itself has been heard, even
+    // mid-queue (completed only fires at the end of the whole queue).
+    _player.positionDiscontinuityStream.listen((d) {
+      if (_reordering) return;
+      final guid = finishedEpisodeOnAdvance(
+        autoAdvanced: d.reason == PositionDiscontinuityReason.autoAdvance,
+        previousIndex: d.previousEvent.currentIndex,
+        currentIndex: d.event.currentIndex,
+        queue: _queue,
+      );
+      if (guid == null) return;
+      // Stop late position saves for it, unless the next item already took
+      // over the gate.
+      if (_activeTrackId == 'podcast_$guid') _positionGate.invalidate();
+      unawaited(PodcastService().markFinished(guid));
+      unawaited(PodcastPositions.clear(guid));
+    });
+
+    // Connectivity changes can make items unplayable (podcasts follow the
+    // internet, music follows the server). The current item keeps playing
+    // what it has buffered: it is only skipped at the next transition, on
+    // play(), or if the player fails on it.
     final monitor = ConnectivityMonitor.instance;
-    void reevaluate() {
-      unawaited(_skipIfUnplayable(_currentIndex));
-      unawaited(_onPlayabilityChanged());
-    }
+    void reevaluate() => unawaited(_onPlayabilityChanged());
 
     monitor?.serverReachable.addListener(reevaluate);
     monitor?.internetAvailable.addListener(reevaluate);
@@ -2470,7 +2489,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   }
 
   Future<bool> _continueMusic({bool autoPlay = false}) async {
-    final libraryTracks = await _getLibraryTracks();
+    // Offline, only downloads can play: recommending anything else would
+    // append hidden rows that are skipped, re-triggering continue.
+    final libraryTracks = smartContinueCandidates(
+      library: await _getLibraryTracks(),
+      queue: _queue,
+      canPlay: Playability.instance.canPlay,
+    );
     final excludedIds = _queue.map((t) => t.id).toSet();
 
     final newTracks = await _playlistService.getRecommendedTracksForPlaylist(

@@ -125,3 +125,18 @@ int? previousTarget(
   final last = previousPlayableIndex(queue, queue.length - 1, canPlay);
   return last == current ? null : last;
 }
+
+/// Library tracks smart continue may recommend from: playable right now
+/// (offline, only downloads) and not already in [queue]. Recommending
+/// anything else would append rows that are hidden and skipped.
+List<JellyfinTrack> smartContinueCandidates({
+  required List<JellyfinTrack> library,
+  required List<JellyfinTrack> queue,
+  required bool Function(JellyfinTrack) canPlay,
+}) {
+  final queued = {for (final t in queue) t.id};
+  return [
+    for (final t in library)
+      if (!queued.contains(t.id) && canPlay(t)) t,
+  ];
+}

@@ -85,4 +85,23 @@ void main() {
       expect(playableQueueEntries(queue, (_) => true).length, 5);
     });
   });
+
+  group('smartContinueCandidates', () {
+    test('offers only playable tracks that are not queued yet', () {
+      final library = [for (final id in ['a', 'b', 'c', 'x', 'e']) track(id)];
+      final picked = smartContinueCandidates(
+        library: library,
+        queue: [track('a'), track('b')],
+        canPlay: (t) => t.id != 'c',
+      );
+      expect(picked.map((t) => t.id), ['x', 'e']);
+    });
+
+    test('offline with nothing downloaded left: none, so continue stops', () {
+      expect(
+          smartContinueCandidates(
+              library: queue, queue: const [], canPlay: (_) => false),
+          isEmpty);
+    });
+  });
 }

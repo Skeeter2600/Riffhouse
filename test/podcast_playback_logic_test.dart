@@ -119,4 +119,41 @@ void main() {
       expect(calls, ['next']);
     });
   });
+
+  group('finishedEpisodeOnAdvance', () {
+    final queue = [track('podcast_g1'), track('podcast_g2'), track('m1')];
+
+    test('a podcast the player auto-advanced off has finished', () {
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: true, previousIndex: 0, currentIndex: 1, queue: queue),
+          'g1');
+    });
+
+    test('seeks and skips (user skip, skip-episode) never finish it', () {
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: false, previousIndex: 0, currentIndex: 1, queue: queue),
+          isNull);
+    });
+
+    test('music, repeat-one and unknown indexes are ignored', () {
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: true, previousIndex: 2, currentIndex: 0, queue: queue),
+          isNull);
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: true, previousIndex: 1, currentIndex: 1, queue: queue),
+          isNull);
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: true, previousIndex: null, currentIndex: 1, queue: queue),
+          isNull);
+      expect(
+          finishedEpisodeOnAdvance(
+              autoAdvanced: true, previousIndex: 5, currentIndex: 1, queue: queue),
+          isNull);
+    });
+  });
 }
