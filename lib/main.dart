@@ -18,6 +18,8 @@ import 'router/app_router.dart';
 import 'services/cache_service.dart';
 import 'services/favorites_store.dart';
 import 'services/jellyfin_service.dart';
+import 'services/offline_cache_interceptor.dart';
+import 'services/play_reporter.dart';
 import 'services/playlist_service.dart';
 import 'theme/app_theme.dart';
 import 'utils/app_paths.dart';
@@ -83,9 +85,10 @@ Future<void> main() async {
   );
   ConnectivityMonitor.instance = monitor;
   try {
-    await monitor.start().timeout(const Duration(seconds: 6));
+    await monitor.start().timeout(const Duration(seconds: 3));
   } on TimeoutException {
-    // Start-up must not wait on a slow server; the periodic probe carries on.
+    // Start-up (including Android Auto) must not wait on a dead server: the
+    // first probe finishes in the background and sets the state then.
   }
 
   Playability.instance = buildPlayability(
@@ -103,8 +106,20 @@ Future<void> main() async {
   monitor.serverReachable.addListener(() {
     final reachable = monitor.serverReachable.value;
     if (reachable && !wasReachable) {
-      unawaited(
-          PendingChangeSync.flush(globalPlaylistService.musicService, db));
+      // Stop serving cached answers, then send what waited offline: queued
+      // edits first, then plays, then refresh likes (which waits for queued
+      // likes to go out).
+      OfflineCacheInterceptor.resetReachability();
+      final service = globalPlaylistService.musicService;
+      unawaited(() async {
+        try {
+          await PendingChangeSync.flush(service, db);
+          await PlayReporter.flush(service);
+          await FavoritesStore.sync(service);
+        } catch (_) {
+          // Best effort; the next reconnect or app start tries again.
+        }
+      }());
     }
     wasReachable = reachable;
   });
