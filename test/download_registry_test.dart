@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,12 +9,39 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:riffhouse/database/app_database.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
 import 'package:riffhouse/offline/app_image_cache.dart';
+import 'package:riffhouse/offline/connectivity_monitor.dart';
 import 'package:riffhouse/offline/download_registry.dart';
 import 'package:riffhouse/providers/auth_provider.dart';
 import 'package:riffhouse/providers/download_provider.dart';
 import 'package:riffhouse/services/cache_service.dart';
 import 'package:riffhouse/services/jellyfin_service.dart';
+import 'package:riffhouse/services/offline_cache_interceptor.dart';
+import 'package:riffhouse/services/subsonic_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Answers each request with a (status, JSON body) from the test.
+class _Server implements HttpClientAdapter {
+  (int, Object) Function(RequestOptions options) respond;
+  _Server(this.respond);
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<List<int>>? requestStream, Future<void>? cancelFuture) async {
+    final (status, body) = respond(options);
+    return ResponseBody.fromString(jsonEncode(body), status, headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    });
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+ConnectivityMonitor _monitor({required bool reachable}) => ConnectivityMonitor(
+      probeServer: () async => reachable,
+      checkInternet: () async => true,
+      internetChanges: const Stream.empty(),
+    )..serverReachable.value = reachable;
 
 class _FakeService extends Fake implements MusicService {
   @override
@@ -55,6 +84,7 @@ void main() {
   }
 
   tearDown(() async {
+    ConnectivityMonitor.instance = null;
     await db.close();
     dir.deleteSync(recursive: true);
   });
@@ -119,6 +149,7 @@ void main() {
     await cacheFile('podcast_g1');
     await cacheFile('streamed');
     DownloadRegistry.instance = registry;
+    ConnectivityMonitor.instance = _monitor(reachable: true);
     final container = ProviderContainer(overrides: [
       musicServiceProvider.overrideWithValue(_FakeService()),
       cacheServiceProvider.overrideWithValue(cache),
@@ -132,6 +163,118 @@ void main() {
     expect(cache.isTrackCachedSync('streamed'), isFalse);
     expect(registry.playlistTrackIds('p1'), isEmpty);
     expect(registry.playlistName('p1'), isNotNull);
+  });
+
+  group('prune with the server off', () {
+    Future<DownloadNotifier> notifierFor(MusicService service) async {
+      DownloadRegistry.instance = registry;
+      final container = ProviderContainer(overrides: [
+        musicServiceProvider.overrideWithValue(service),
+        cacheServiceProvider.overrideWithValue(cache),
+      ]);
+      addTearDown(container.dispose);
+      final notifier = container.read(downloadProvider.notifier);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      return notifier;
+    }
+
+    test('a cached playlist answer behind a 502 deletes nothing', () async {
+      await setUp0({});
+      final apiCache = Directory.systemTemp.createTempSync('api_cache_test');
+      addTearDown(() {
+        OfflineCacheInterceptor.cacheDirectory = null;
+        apiCache.deleteSync(recursive: true);
+      });
+      OfflineCacheInterceptor.cacheDirectory = apiCache;
+      OfflineCacheInterceptor.resetReachability();
+      // The monitor has not noticed yet: only the live fetch can tell.
+      ConnectivityMonitor.instance = _monitor(reachable: true);
+
+      final server = _Server((_) => (200, {
+            'Items': [
+              {'Id': 't1', 'Name': 't1'}
+            ]
+          }));
+      final service = JellyfinService(
+          serverUrl: 'http://media',
+          accessToken: 'tok',
+          userId: 'u1',
+          httpClientAdapter: server);
+      // An old answer (only t1) sits in the offline cache.
+      expect(await service.getPlaylistTracks('p1'), hasLength(1));
+
+      await registry.setSets(playlists: {'p1'});
+      await registry.storePlaylistTrackIds('p1', 'Road', ['t1', 't2']);
+      await cacheFile('t1');
+      await cacheFile('t2');
+      await cacheFile('streamed');
+
+      server.respond = (_) => (502, {'error': 'bad gateway'});
+      final notifier = await notifierFor(service);
+      expect(await notifier.pruneUnpinnedTracks(), 0);
+      expect(cache.isTrackCachedSync('t2'), isTrue);
+      expect(cache.isTrackCachedSync('streamed'), isTrue);
+      expect(registry.playlistTrackIds('p1'), ['t1', 't2']);
+    });
+
+    test('the playlist fetch used for pruning never answers from the cache',
+        () async {
+      await setUp0({});
+      final apiCache = Directory.systemTemp.createTempSync('api_cache_test');
+      addTearDown(() {
+        OfflineCacheInterceptor.cacheDirectory = null;
+        apiCache.deleteSync(recursive: true);
+      });
+      OfflineCacheInterceptor.cacheDirectory = apiCache;
+      for (final type in ServerType.values) {
+        OfflineCacheInterceptor.resetReachability();
+        final server = _Server((_) => (200, {
+              'Items': [
+                {'Id': 't1'}
+              ],
+              'subsonic-response': {
+                'status': 'ok',
+                'playlist': {
+                  'entry': [
+                    {'id': 't1'}
+                  ]
+                },
+              },
+            }));
+        final MusicService service = type == ServerType.subsonic
+            ? SubsonicService(
+                serverUrl: 'http://media',
+                accessToken: 'u:p',
+                userId: 'u1',
+                httpClientAdapter: server)
+            : JellyfinService(
+                type: type,
+                serverUrl: 'http://media',
+                accessToken: 'tok',
+                userId: 'u1',
+                httpClientAdapter: server);
+        expect(await service.getPlaylistTracks('p1'), hasLength(1),
+            reason: '$type');
+        server.respond = (_) => (502, {'error': 'bad gateway'});
+        // The ordinary fetch still falls back to the cache...
+        expect(await service.getPlaylistTracks('p1'), hasLength(1),
+            reason: '$type');
+        // ...the live one does not.
+        await expectLater(
+            service.getPlaylistTracks('p1', throwOnError: true),
+            throwsA(anything),
+            reason: '$type');
+      }
+    });
+
+    test('nothing is pruned while the server is unreachable', () async {
+      await setUp0({});
+      ConnectivityMonitor.instance = _monitor(reachable: false);
+      await cacheFile('streamed');
+      final notifier = await notifierFor(_FakeService());
+      expect(await notifier.pruneUnpinnedTracks(), 0);
+      expect(cache.isTrackCachedSync('streamed'), isTrue);
+    });
   });
 
   group('notifier and registry', () {

@@ -529,7 +529,9 @@ class JellyfinService extends MusicService {
           'UserId': userId,
           'Fields': 'Artists,AlbumArtist,Genres,MediaSources,AlbumId,ImageTags',
         },
-        options: Options(headers: _headers),
+        // Callers that need the server's answer (pruning) must never get
+        // a cached one.
+        options: throwOnError ? _liveOptions : Options(headers: _headers),
       );
 
       final items = (response.data?['Items'] as List?) ?? [];

@@ -472,7 +472,10 @@ class SubsonicService extends MusicService {
     bool throwOnError = false,
   }) async {
     try {
-      final body = await _get('getPlaylist', params: {'id': playlistId});
+      // Callers that need the server's answer (pruning) must never get a
+      // cached one.
+      final body = await _get('getPlaylist',
+          params: {'id': playlistId}, live: throwOnError);
       final playlist = body['playlist'];
       return _list(playlist is Map ? playlist['entry'] : null)
           .map(trackFromJson)

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:riffhouse/database/app_database.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
+import 'package:riffhouse/offline/connectivity_monitor.dart';
 import 'package:riffhouse/offline/download_registry.dart';
 import 'package:riffhouse/offline/pending_change_sync.dart';
 import 'package:riffhouse/offline/playability.dart';
@@ -549,6 +550,12 @@ void main() {
     // Server back before the change is flushed: pruning reads the server's
     // (older) list but must keep the file and the locally edited list.
     offline = false;
+    ConnectivityMonitor.instance = ConnectivityMonitor(
+      probeServer: () async => true,
+      checkInternet: () async => true,
+      internetChanges: const Stream.empty(),
+    );
+    addTearDown(() => ConnectivityMonitor.instance = null);
     final container = ProviderContainer(overrides: [
       musicServiceProvider.overrideWithValue(server),
       cacheServiceProvider.overrideWithValue(cache),

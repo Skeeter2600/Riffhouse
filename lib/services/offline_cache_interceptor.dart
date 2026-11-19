@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -39,6 +40,10 @@ class OfflineCacheInterceptor extends Interceptor {
 
   /// Forget that the server was unreachable, e.g. after signing in again.
   static void resetReachability() => _unreachableUntil = null;
+
+  /// Where every interceptor keeps its answers, for tests.
+  @visibleForTesting
+  static set cacheDirectory(Directory? dir) => _directory = dir;
 
   Future<Directory> _cacheDir() async {
     final override = directory;

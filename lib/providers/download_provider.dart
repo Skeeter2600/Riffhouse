@@ -558,6 +558,9 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// or with an album) nor part of a downloaded playlist: the songs the
   /// player cached while streaming. Returns the number of files pruned.
   Future<int> pruneUnpinnedTracks() async {
+    // Deleting files on a stale picture of the server is never safe: only
+    // prune while the server is known to be reachable.
+    if (ConnectivityMonitor.instance?.serverReachable.value != true) return 0;
     final cacheService = ref.read(cacheServiceProvider);
     final allCached = await cacheService.getAllCachedTracks();
     if (allCached.isEmpty) return 0;
