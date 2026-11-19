@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../models/podcast_episode.dart';
 import '../services/cache_service.dart';
+import '../services/podcast_service.dart';
+import '../utils/log.dart';
 import 'app_image_cache.dart';
 
 /// Podcast episodes the user downloaded. The audio goes through the shared
@@ -42,6 +44,20 @@ class PodcastDownloadStore {
             podcastPublisher: r.podcastPublisher,
           ))));
     revision.value++;
+    await _sweepFinished();
+  }
+
+  /// Episodes finished earlier whose clean-up never ran (the app was closed or
+  /// the delete failed) are removed now.
+  Future<void> _sweepFinished() async {
+    final listened = await PodcastService().getListenedEpisodes();
+    for (final guid in _episodes.keys.where(listened.contains).toList()) {
+      try {
+        await delete(guid);
+      } catch (e) {
+        logDebug('[PodcastDownloadStore] sweep of $guid failed: $e');
+      }
+    }
   }
 
   /// The episode has a row and its audio file is on disk.
@@ -74,11 +90,29 @@ class PodcastDownloadStore {
     if (ep.imageUrl.isNotEmpty) await AppImageCache.prefetch(ep.imageUrl);
   }
 
+  /// Removes the file and the row, then forgets the episode. If the file
+  /// cannot be deleted this throws and the episode stays downloaded (a later
+  /// start retries once it is listened to).
   Future<void> delete(String guid) async {
-    _episodes.remove(guid);
-    revision.value++;
     await cache.deleteCachedTrack(cacheId(guid));
     await db.deleteDownloadedEpisode(guid);
+    if (_episodes.remove(guid) != null) revision.value++;
+  }
+
+  /// Forgets every downloaded episode (their files go with "clear all").
+  Future<void> clearAll() async {
+    for (final guid in _episodes.keys.toList()) {
+      try {
+        await cache.deleteCachedTrack(cacheId(guid));
+      } catch (e) {
+        logDebug('[PodcastDownloadStore] clear of $guid failed: $e');
+      }
+    }
+    for (final row in await db.getAllDownloadedEpisodes()) {
+      await db.deleteDownloadedEpisode(row.guid);
+    }
+    _episodes.clear();
+    revision.value++;
   }
 
   /// Downloaded episodes of one feed, newest first.

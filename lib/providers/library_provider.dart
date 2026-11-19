@@ -15,6 +15,7 @@ import '../offline/offline_library.dart';
 import '../offline/download_registry.dart';
 import '../offline/pending_change_sync.dart';
 import '../offline/playability.dart';
+import '../offline/podcast_download_store.dart';
 import 'auth_provider.dart';
 import 'database_provider.dart';
 import 'offline_provider.dart';
@@ -548,6 +549,8 @@ class CachedTracksNotifier extends AsyncNotifier<List<CachedTrack>> {
 
   Future<void> clearAll() async {
     final cacheService = ref.read(cacheServiceProvider);
+    // Podcast episodes are cached tracks too; their records go as well.
+    await PodcastDownloadStore.instance.clearAll();
     final tracks = state.valueOrNull ?? [];
     for (final t in tracks) {
       await cacheService.deleteCachedTrack(t.jellyfinId);

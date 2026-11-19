@@ -59,20 +59,32 @@ class PodcastDownloadNotifier extends Notifier<PodcastDownloadState> {
     final token = CancelToken();
     _tokens[guid] = token;
     _set(guid, 0);
+    var failed = false;
     try {
-      await PodcastDownloadStore.instance.download(ep,
-          cancelToken: token, onProgress: (p) => _set(guid, p));
-    } catch (_) {
-      // Cancelled or failed: the partial file is kept so a retry resumes.
+      await PodcastDownloadStore.instance
+          .download(ep, cancelToken: token, onProgress: (p) => _set(guid, p));
+    } catch (e) {
+      // The partial file is kept either way so a retry resumes. Only a real
+      // failure is worth telling the user about.
+      failed = !(token.isCancelled ||
+          (e is DioException && CancelToken.isCancel(e)));
     } finally {
       _tokens.remove(guid);
       _set(guid, null);
+    }
+    if (failed) {
+      state = PodcastDownloadState(
+          progress: state.progress,
+          downloading: state.downloading,
+          message: 'Could not download "${ep.title}". Check your connection '
+              'and try again.');
     }
   }
 
   void cancel(String guid) => _tokens[guid]?.cancel();
 
-  Future<void> delete(String guid) => PodcastDownloadStore.instance.delete(guid);
+  Future<void> delete(String guid) =>
+      PodcastDownloadStore.instance.delete(guid);
 }
 
 final podcastDownloadProvider =

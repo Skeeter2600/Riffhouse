@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:riffhouse/audio/audio_handler.dart';
@@ -11,8 +12,12 @@ import 'package:riffhouse/models/daily_mix_config.dart';
 import 'package:riffhouse/models/podcast_episode.dart';
 import 'package:riffhouse/models/podcast_feed.dart';
 import 'package:riffhouse/offline/connectivity_monitor.dart';
+import 'package:riffhouse/offline/download_registry.dart';
 import 'package:riffhouse/offline/offline_search.dart';
 import 'package:riffhouse/offline/playability.dart';
+import 'package:riffhouse/providers/auth_provider.dart';
+import 'package:riffhouse/providers/library_provider.dart';
+import 'package:riffhouse/providers/podcast_download_provider.dart';
 import 'package:riffhouse/offline/podcast_download_store.dart';
 import 'package:riffhouse/services/cache_service.dart';
 import 'package:riffhouse/services/jellyfin_service.dart';
@@ -43,6 +48,41 @@ class _NoHttp extends http.BaseClient {
     calls++;
     throw StateError('no HTTP call expected');
   }
+}
+
+/// A cache whose file deletion fails, as when the player still holds the file.
+class _StuckCache extends CacheService {
+  _StuckCache(super.db, {super.dio, super.audioDirectory});
+  @override
+  Future<void> deleteCachedTrack(String jellyfinId) async =>
+      throw const FileSystemException('file in use');
+}
+
+/// Fails every download with [error], or hangs until cancelled.
+class _FailingAdapter implements HttpClientAdapter {
+  final DioException Function(RequestOptions) error;
+  _FailingAdapter(this.error);
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    throw error(options);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _HangingAdapter implements HttpClientAdapter {
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    await cancelFuture;
+    throw DioException.requestCancelled(
+        requestOptions: options, reason: 'cancelled');
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
 
 class _NoServer extends Fake implements MusicService {}
@@ -229,6 +269,89 @@ void main() {
       offline: p.offline,
     );
     expect(result.map((t) => t.id), ['podcast_g1']);
+  });
+
+  test('delete bumps the revision only for a downloaded episode', () async {
+    final seen = store.revision.value;
+    await store.delete('never-downloaded');
+    expect(store.revision.value, seen);
+  });
+
+  test('a failing file delete keeps the episode and does not escape '
+      'markFinished', () async {
+    final stuck = _StuckCache(db,
+        dio: Dio()..httpClientAdapter = _BytesAdapter(), audioDirectory: dir);
+    final s = PodcastDownloadStore(db, stuck);
+    PodcastDownloadStore.instance = s;
+    await s.download(_ep('g1'));
+    await PodcastService().markFinished('g1'); // must not throw
+    expect(await db.getAllDownloadedEpisodes(), hasLength(1));
+    expect(s.revision.value, isNonZero);
+  });
+
+  test('load cleans up finished episodes that are still downloaded',
+      () async {
+    await store.download(_ep('g1'));
+    await store.download(_ep('g2'));
+    SharedPreferences.setMockInitialValues({
+      'listened_podcast_episodes': ['g1'],
+    });
+    final fresh = PodcastDownloadStore(db, cache);
+    await fresh.load();
+    expect(fresh.all.map((e) => e.guid), ['g2']);
+    expect(await db.getAllDownloadedEpisodes(), hasLength(1));
+    expect(cache.getCachedPathSync('podcast_g1'), isNull);
+  });
+
+  group('podcastDownloadProvider', () {
+    ProviderContainer containerWith(HttpClientAdapter adapter) {
+      final c = CacheService(db,
+          dio: Dio()..httpClientAdapter = adapter, audioDirectory: dir);
+      store = PodcastDownloadStore(db, c);
+      PodcastDownloadStore.instance = store;
+      DownloadRegistry.instance = DownloadRegistry(db, c);
+      final container = ProviderContainer(
+          overrides: [cacheServiceProvider.overrideWithValue(c)]);
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    test('a failed download says why', () async {
+      final container = containerWith(_FailingAdapter((o) => DioException(
+          requestOptions: o, type: DioExceptionType.connectionError)));
+      await container
+          .read(podcastDownloadProvider.notifier)
+          .download(_ep('g1'));
+      final state = container.read(podcastDownloadProvider);
+      expect(state.message, isNotNull);
+      expect(state.downloading, isEmpty);
+    });
+
+    test('a cancelled download is silent', () async {
+      final container = containerWith(_HangingAdapter());
+      final notifier = container.read(podcastDownloadProvider.notifier);
+      final running = notifier.download(_ep('g1'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      notifier.cancel('g1');
+      await running;
+      final state = container.read(podcastDownloadProvider);
+      expect(state.message, isNull);
+      expect(state.downloading, isEmpty);
+    });
+  });
+
+  test('clearing all downloads also clears downloaded episodes', () async {
+    await store.download(_ep('g1'));
+    final container = ProviderContainer(
+        overrides: [cacheServiceProvider.overrideWithValue(cache)]);
+    addTearDown(container.dispose);
+    await container.read(cachedTracksProvider.future);
+    final seen = store.revision.value;
+    await container.read(cachedTracksProvider.notifier).clearAll();
+    expect(store.isDownloaded('g1'), isFalse);
+    expect(store.all, isEmpty);
+    expect(await db.getAllDownloadedEpisodes(), isEmpty);
+    expect(store.revision.value, greaterThan(seen));
   });
 
   test('offline search inputs include downloaded episodes once', () {
