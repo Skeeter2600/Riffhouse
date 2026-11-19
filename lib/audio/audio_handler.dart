@@ -31,6 +31,7 @@ import '../services/playlist_service.dart';
 import '../providers/library_provider.dart';
 import 'android_auto_handler.dart';
 import 'queue_order.dart';
+import '../offline/offline_library.dart' show playlistsFromRegistry;
 import '../services/podcast_service.dart';
 import '../models/podcast_feed.dart';
 import '../utils/playback_diagnostics.dart';
@@ -42,6 +43,16 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   final CacheService _cacheService;
   final PlaylistService _playlistService;
   late final AndroidAutoHandler _autoHandler;
+
+  /// Completes once the downloaded-content snapshot Android Auto browses
+  /// offline has been loaded; the browse tree waits for it so the very first
+  /// offline request is already filtered.
+  Future<void> _offlineReady = Future.value();
+
+  /// Real `_queue` index of each item published to the media session. Offline
+  /// the published queue hides unplayable items, so a position the car sends
+  /// back must be mapped through this list.
+  List<int> _publishedQueueIndexes = [];
 
   List<JellyfinTrack> _queue = [];
   int _currentIndex = 0;
@@ -198,6 +209,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       requestArtDownload: (url, parentId) => _requestArtDownload(url, parentId),
       toContentUri: (path) => _toContentUri(path),
     );
+    _offlineReady = _refreshOfflineSnapshot();
     _setupListeners();
     // Redraw the heart in Android Auto and the notification when a like
     // changes, wherever it was changed.
@@ -294,9 +306,16 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     // Connectivity changes can make the current item unplayable (podcasts
     // follow the internet, music follows the server).
     final monitor = ConnectivityMonitor.instance;
-    void reevaluate() => unawaited(_skipIfUnplayable(_currentIndex));
+    void reevaluate() {
+      unawaited(_skipIfUnplayable(_currentIndex));
+      unawaited(_onPlayabilityChanged());
+    }
+
     monitor?.serverReachable.addListener(reevaluate);
     monitor?.internetAvailable.addListener(reevaluate);
+    // A download finishing or being removed changes what Android Auto lists.
+    DownloadRegistry.instance.revision
+        .addListener(() => unawaited(_onPlayabilityChanged()));
 
     // Re-emit playback state whenever the player state changes (play/pause/
     // buffering transitions).
@@ -480,7 +499,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     _currentSourceTitle = fromTitle ?? track.title;
 
     // Publish the updated queue to audio_service.
-    this.queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     mediaItem.add(_trackToMediaItem(track));
 
     // Save state immediately
@@ -526,7 +545,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     _currentSourceTitle = fromTitle;
 
     // Publish queue to audio_service.
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     mediaItem.add(_trackToMediaItem(_queue[_currentIndex]));
 
     // Save state immediately
@@ -661,7 +680,11 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   @override
   Future<void> skipToQueueItem(int index) async {
     await _cancelCrossfade();
-    await _player.seek(Duration.zero, index: index);
+    // The published queue hides unplayable items; map back to the real index.
+    final real = index >= 0 && index < _publishedQueueIndexes.length
+        ? _publishedQueueIndexes[index]
+        : index;
+    await _player.seek(Duration.zero, index: real);
     await _player.play();
   }
 
@@ -696,6 +719,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String parentMediaId, [
     Map<String, dynamic>? options,
   ]) async {
+    await _offlineReady;
     // Record last browsed container
     if (parentMediaId.startsWith(kPrefixPlaylist) ||
         parentMediaId.startsWith(kPrefixAlbum) ||
@@ -751,6 +775,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
+    await _offlineReady;
     return _autoHandler.searchLocal(query);
   }
 
@@ -964,7 +989,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     } finally {
       _reordering = false;
     }
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     _prefetchNext(_currentIndex);
   }
 
@@ -1556,7 +1581,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
       speed: _player.speed,
-      queueIndex: _currentIndex,
+      queueIndex: _publishedQueueIndexes.contains(_currentIndex)
+          ? _publishedQueueIndexes.indexOf(_currentIndex)
+          : null,
       // Carried on every emission; omitting them would reset both to "none".
       shuffleMode: _shuffleEnabled
           ? AudioServiceShuffleMode.all
@@ -1857,7 +1884,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     if (mediaId.startsWith('artist_play_all_')) {
       final artistId = mediaId.substring('artist_play_all_'.length);
       try {
-        final artistTracks = await _playlistService.musicService.getArtistTracks(artistId);
+        final artistTracks = Playability.instance.offline
+            ? _autoHandler.offlineArtistTracks(artistId)
+            : await _playlistService.musicService.getArtistTracks(artistId);
         if (artistTracks.isNotEmpty) {
           unawaited(_recordSelection(artistId, 'artist'));
           final artistName = artistTracks.first.artists.firstOrNull ?? 'Artist';
@@ -1990,6 +2019,47 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       parentMediaId,
       () => BehaviorSubject.seeded(<String, dynamic>{}),
     );
+  }
+
+  /// Publishes the queue to the media session: only items that can play
+  /// right now (offline, the rest are hidden, not removed).
+  void _publishQueue() {
+    final entries =
+        playableQueueEntries(_queue, Playability.instance.canPlay);
+    _publishedQueueIndexes = [for (final e in entries) e.key];
+    queue.add([for (final e in entries) _trackToMediaItem(e.value)]);
+  }
+
+  /// Reloads what Android Auto browses while offline: the downloaded tracks,
+  /// the stored playlists with a downloaded track, and their id lists.
+  Future<void> _refreshOfflineSnapshot() async {
+    try {
+      final registry = DownloadRegistry.instance;
+      final tracks = await registry.downloadedTracks();
+      final rows = await _playlistService.db.getAllLocalPlaylists();
+      _autoHandler.updateOfflineSnapshot(
+        tracks: tracks,
+        playlists: playlistsFromRegistry(rows, registry.isTrackDownloaded),
+        playlistTrackIds: {
+          for (final r in rows) r.jellyfinId: registry.playlistTrackIds(r.jellyfinId),
+        },
+      );
+    } catch (_) {
+      // Keep the previous snapshot.
+    }
+  }
+
+  /// Connectivity or downloads changed: refresh the snapshot, then re-publish
+  /// the queue and tell Android Auto to re-read every node it has opened.
+  Future<void> _onPlayabilityChanged() async {
+    await _refreshOfflineSnapshot();
+    if (_queue.isNotEmpty) {
+      _publishQueue();
+      _emitPlaybackState();
+    }
+    for (final id in _childrenSubjects.keys.toList()) {
+      _notifyChildrenChanged(id);
+    }
   }
 
   void _notifyChildrenChanged(String parentMediaId) {
@@ -2231,7 +2301,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       }
 
       // Publish the restored queue and active item to audio_service
-      queue.add(_queue.map(_trackToMediaItem).toList());
+      _publishQueue();
       if (_currentIndex < _queue.length) {
         mediaItem.add(_trackToMediaItem(_queue[_currentIndex]));
         unawaited(_pushArtFromFile(_queue[_currentIndex]));
@@ -2366,7 +2436,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   Future<void> _appendTracksToQueue(List<JellyfinTrack> newTracks,
       {bool autoPlay = false}) async {
     _queue.addAll(newTracks);
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
 
     final audioSource = _player.audioSource;
     final newSources = newTracks.map(_buildAudioSource).toList();

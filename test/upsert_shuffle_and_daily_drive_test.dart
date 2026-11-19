@@ -8,6 +8,7 @@ import 'package:riffhouse/audio/queue_order.dart';
 import 'package:riffhouse/database/app_database.dart';
 import 'package:riffhouse/models/daily_mix_config.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
+import 'package:riffhouse/offline/playability.dart';
 import 'package:riffhouse/providers/library_provider.dart';
 import 'package:riffhouse/services/jellyfin_service.dart';
 import 'package:riffhouse/services/playlist_service.dart';
@@ -139,6 +140,13 @@ void main() {
   });
 
   group('Android Auto browse tree', () {
+    setUp(() => Playability.instance = Playability(
+          serverReachable: () => true,
+          internetAvailable: () => true,
+          isTrackDownloaded: (_) => false,
+          isEpisodeDownloaded: (_) => false,
+        ));
+
     AndroidAutoHandler buildHandler() => AndroidAutoHandler(
           service: JellyfinService(
               serverUrl: 'http://server', accessToken: 'token'),

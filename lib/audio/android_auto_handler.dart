@@ -1,6 +1,8 @@
 import 'package:audio_service/audio_service.dart';
 
 import '../models/jellyfin_models.dart';
+import '../offline/offline_library.dart';
+import '../offline/playability.dart';
 import '../providers/library_provider.dart';
 import '../services/music_service.dart';
 import '../services/favorites_store.dart';
@@ -121,6 +123,68 @@ class AndroidAutoHandler {
     required this.requestArtDownload,
     required this.toContentUri,
   });
+
+  // ── Offline ────────────────────────────────────────────────────────────────
+  // While the server is unreachable the tree is built from this snapshot of
+  // the deliberately downloaded tracks (the registry reads are async, browse
+  // is sync) so every list shows only what will play.
+
+  List<JellyfinTrack> _downloaded = [];
+  List<JellyfinPlaylist> _offlinePlaylists = [];
+  Map<String, List<String>> _offlinePlaylistTrackIds = {};
+
+  bool get _offline => Playability.instance.offline;
+  bool _canPlay(JellyfinTrack t) => Playability.instance.canPlay(t);
+
+  /// Replaces the downloaded-content snapshot. [playlists] are the stored
+  /// playlists with at least one downloaded track, [playlistTrackIds] their
+  /// stored track-id lists.
+  void updateOfflineSnapshot({
+    required List<JellyfinTrack> tracks,
+    required List<JellyfinPlaylist> playlists,
+    required Map<String, List<String>> playlistTrackIds,
+  }) {
+    _downloaded = tracks;
+    _offlinePlaylists = playlists;
+    _offlinePlaylistTrackIds = playlistTrackIds;
+  }
+
+  /// Tracks of [containerId] that can play right now.
+  List<JellyfinTrack> _playableTracks(String containerId) {
+    var tracks = _tracksByContainer[containerId] ?? const <JellyfinTrack>[];
+    if (_offline) {
+      // Prefer what is stored on the device over a (possibly stale) server list.
+      if (containerId.startsWith(kPrefixAlbum)) {
+        final id = containerId.substring(kPrefixAlbum.length);
+        tracks = _downloaded.where((t) => t.albumId == id).toList();
+      } else if (containerId.startsWith(kPrefixPlaylist) &&
+          _offlinePlaylistTrackIds
+              .containsKey(containerId.substring(kPrefixPlaylist.length))) {
+        final ids = _offlinePlaylistTrackIds[
+            containerId.substring(kPrefixPlaylist.length)]!;
+        final byId = {for (final t in _downloaded) t.id: t};
+        tracks = [
+          for (final id in ids)
+            if (byId[id] != null) byId[id]!,
+        ];
+      } else if (containerId.startsWith(kPrefixArtist)) {
+        tracks = tracksForArtist(
+            containerId.substring(kPrefixArtist.length), _downloaded);
+      }
+    }
+    return tracks.where(_canPlay).toList();
+  }
+
+  /// Downloaded tracks by an offline artist id (or name), for "Play All".
+  List<JellyfinTrack> offlineArtistTracks(String artistIdOrName) =>
+      tracksForArtist(artistIdOrName, _downloaded).where(_canPlay).toList();
+
+  List<JellyfinAlbum> get _visibleAlbums =>
+      _offline ? albumsFromTracks(_downloaded) : _albums;
+  List<JellyfinArtist> get _visibleArtists =>
+      _offline ? artistsFromTracks(_downloaded) : _artists;
+  List<JellyfinPlaylist> get _visiblePlaylists =>
+      _offline ? _offlinePlaylists : _playlists;
 
   /// Resolves the most reliable art URI for a browse item, caching in background if needed.
   Uri? _resolveArtUri(String itemId, String? imageTag, String parentId) {
@@ -282,17 +346,35 @@ class AndroidAutoHandler {
     // ── Recently Played (from local selection history) ───────────────────────
     // Only albums, playlists and artists have a browse node here; mixes and
     // single tracks would open as an empty folder.
+    final offlineAlbumIds = {for (final a in _visibleAlbums) a.id};
+    final offlinePlaylistIds = {for (final p in _visiblePlaylists) p.id};
+    final offlineArtistNames = {
+      for (final a in _visibleArtists) a.name.toLowerCase()
+    };
+    bool hasContent(RecentlyPlayedItem item) {
+      if (!_offline) return true;
+      switch (item.type) {
+        case RecentlyPlayedType.album:
+          return offlineAlbumIds.contains(item.id);
+        case RecentlyPlayedType.playlist:
+          return offlinePlaylistIds.contains(item.id);
+        default:
+          return offlineArtistNames.contains(item.title.toLowerCase());
+      }
+    }
+
     final browsableRecents = _recentlyPlayed.where((item) =>
-        item.type == RecentlyPlayedType.album ||
-        item.type == RecentlyPlayedType.playlist ||
-        item.type == RecentlyPlayedType.artist);
+        (item.type == RecentlyPlayedType.album ||
+            item.type == RecentlyPlayedType.playlist ||
+            item.type == RecentlyPlayedType.artist) &&
+        hasContent(item));
     for (final item in browsableRecents.take(8)) {
       final containerId = item.type == RecentlyPlayedType.album
           ? '$kPrefixAlbum${item.id}'
           : item.type == RecentlyPlayedType.playlist
               ? '$kPrefixPlaylist${item.id}'
               : item.type == RecentlyPlayedType.artist
-                  ? '$kPrefixArtist${item.id}'
+                  ? '$kPrefixArtist${_offline ? '$offlineArtistPrefix${item.title}' : item.id}'
                   : item.id;
       
       items.add(MediaItem(
@@ -306,7 +388,9 @@ class AndroidAutoHandler {
     }
 
     // ── Newly Added (New For You) ───────────────────────────────────────────
-    for (final album in _newAlbums.take(6)) {
+    // New albums are server content: hidden while offline.
+    for (final album
+        in _offline ? const <JellyfinAlbum>[] : _newAlbums.take(6)) {
       items.add(MediaItem(
         id: '$kPrefixAlbum${album.id}',
         title: album.name,
@@ -318,7 +402,7 @@ class AndroidAutoHandler {
     }
 
     // ── Playlists ───────────────────────────────────────────────────────────
-    for (final playlist in _playlists.take(4)) {
+    for (final playlist in _visiblePlaylists.take(4)) {
       items.add(MediaItem(
         id: '$kPrefixPlaylist${playlist.id}',
         title: playlist.name,
@@ -337,7 +421,9 @@ class AndroidAutoHandler {
   // ---------------------------------------------------------------------------
 
   List<MediaItem> _buildPlaylistBrowse() {
-    final liked = FavoritesStore.count;
+    final liked = _offline
+        ? _downloaded.where((t) => FavoritesStore.isFavorite(t.id)).length
+        : FavoritesStore.count;
     return [
       // Liked Songs comes first, once there is something in it.
       if (liked > 0)
@@ -351,7 +437,7 @@ class AndroidAutoHandler {
           extras: _kGridExtras,
         ),
       // Cap at 100 — Android Binder IPC buffer limit is ~1MB per transaction.
-      ..._playlists.take(100).map((playlist) {
+      ..._visiblePlaylists.take(100).map((playlist) {
         return MediaItem(
           id: '$kPrefixPlaylist${playlist.id}',
           title: playlist.name,
@@ -372,7 +458,7 @@ class AndroidAutoHandler {
   List<MediaItem> _buildAlbumBrowse() {
     // Cap at 100 — Android Binder IPC buffer limit is ~1MB per transaction.
     // Each MediaItem with a full art URL can be 8-12KB; 200+ blows the buffer.
-    return _albums.take(100).map((album) {
+    return _visibleAlbums.take(100).map((album) {
       return MediaItem(
         id: '$kPrefixAlbum${album.id}',
         title: album.name,
@@ -389,7 +475,7 @@ class AndroidAutoHandler {
   // ---------------------------------------------------------------------------
 
   List<MediaItem> _buildArtistBrowse() {
-    return _artists.map((artist) {
+    return _visibleArtists.map((artist) {
       return MediaItem(
         id: '$kPrefixArtist${artist.id}',
         title: artist.name,
@@ -408,16 +494,18 @@ class AndroidAutoHandler {
     final artistId = artistMediaId.substring(kPrefixArtist.length);
     
     // Find the artist object to get the actual name
-    final artistObj = _artists.firstWhere(
+    final artistObj = _visibleArtists.firstWhere(
       (a) => a.id == artistId,
       orElse: () => JellyfinArtist(id: artistId, name: ''),
     );
     final artistName = artistObj.name;
     if (artistName.isEmpty) return const [];
 
-    final artistAlbums = _albums
-        .where((a) => a.artist.toLowerCase() == artistName.toLowerCase())
-        .toList();
+    final artistAlbums = _offline
+        ? albumsFromTracks(tracksForArtist(artistName, _downloaded))
+        : _albums
+            .where((a) => a.artist.toLowerCase() == artistName.toLowerCase())
+            .toList();
 
     final items = <MediaItem>[];
 
@@ -467,11 +555,26 @@ class AndroidAutoHandler {
       );
     }
 
+    // Offline, a mix is listed only when it has something to play: its
+    // resolved (already filtered) tracks, or, before it is resolved, any
+    // downloaded music at all.
+    bool listed(String id) {
+      if (!_offline) return true;
+      final loaded = _tracksByContainer[id];
+      return loaded != null ? loaded.any(_canPlay) : _downloaded.isNotEmpty;
+    }
+
     return [
-      mix(kSmartMixDaily, 'Daily Mix', 'Curated for you', 'mix_daily'),
-      mix(kSmartMixDailyDrive, 'Daily Drive', 'News + music', 'mix_daily_drive'),
-      mix(kSmartMixHeavy, 'Heavy Rotation', 'Your favorites', 'mix_heavy'),
-      mix(kSmartMixUndiscovered, 'Undiscovered', 'New to you', 'mix_undiscovered'),
+      if (listed(kSmartMixDaily))
+        mix(kSmartMixDaily, 'Daily Mix', 'Curated for you', 'mix_daily'),
+      if (listed(kSmartMixDailyDrive))
+        mix(kSmartMixDailyDrive, 'Daily Drive', 'News + music',
+            'mix_daily_drive'),
+      if (listed(kSmartMixHeavy))
+        mix(kSmartMixHeavy, 'Heavy Rotation', 'Your favorites', 'mix_heavy'),
+      if (listed(kSmartMixUndiscovered))
+        mix(kSmartMixUndiscovered, 'Undiscovered', 'New to you',
+            'mix_undiscovered'),
     ];
   }
 
@@ -480,7 +583,7 @@ class AndroidAutoHandler {
   // ---------------------------------------------------------------------------
 
   List<MediaItem> _buildTrackList(String containerId) {
-    final tracks = _tracksByContainer[containerId] ?? [];
+    final tracks = _playableTracks(containerId);
     return tracks.take(kMaxBrowseTracks).map((track) {
       // Prefer track-level imageTag for most precise artwork;
       // fall back to album-level art if track has no own image.
@@ -518,9 +621,16 @@ class AndroidAutoHandler {
     final q = query.toLowerCase();
     final results = <MediaItem>[];
 
-    // Matching tracks from all loaded containers
-    for (final tracks in _tracksByContainer.values) {
-      for (final track in tracks) {
+    // Matching tracks from all loaded containers (offline: plus everything
+    // downloaded); only tracks that can play right now.
+    final seen = <String>{};
+    final searchable = [
+      for (final tracks in _tracksByContainer.values) ...tracks,
+      if (_offline) ..._downloaded,
+    ];
+    {
+      for (final track in searchable) {
+        if (!_canPlay(track) || !seen.add(track.id)) continue;
         if (track.title.toLowerCase().contains(q) ||
             track.artist.toLowerCase().contains(q) ||
             track.album.toLowerCase().contains(q)) {
@@ -547,7 +657,7 @@ class AndroidAutoHandler {
     }
 
     // Matching albums (browsable)
-    for (final album in _albums) {
+    for (final album in _visibleAlbums) {
       if (album.name.toLowerCase().contains(q) ||
           album.artist.toLowerCase().contains(q)) {
         results.add(MediaItem(
@@ -576,7 +686,7 @@ class AndroidAutoHandler {
 
   /// Returns the list of tracks for a container.
   List<JellyfinTrack> getTracksForContainer(String containerId) {
-    return _tracksByContainer[containerId] ?? [];
+    return _playableTracks(containerId);
   }
 
   /// Finds a track by its ID across all cached containers.
@@ -587,6 +697,9 @@ class AndroidAutoHandler {
           return track;
         }
       }
+    }
+    for (final track in _downloaded) {
+      if (track.id == trackId) return track;
     }
     return null;
   }
