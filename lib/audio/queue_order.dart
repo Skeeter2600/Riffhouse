@@ -60,3 +60,26 @@ List<JellyfinTrack> shuffleUpcoming(
   }
   return (queue: restored, currentIndex: newIndex);
 }
+
+/// First index >= [from] whose track [canPlay], or null if none.
+int? nextPlayableIndex(
+  List<JellyfinTrack> queue,
+  int from,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = max(from, 0); i < queue.length; i++) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
+
+/// The queue entries to show, as (real queue index, track). Unplayable
+/// tracks are hidden, not removed, so the indices stay valid for taps.
+List<MapEntry<int, JellyfinTrack>> playableQueueEntries(
+  List<JellyfinTrack> queue,
+  bool Function(JellyfinTrack) canPlay,
+) =>
+    [
+      for (var i = 0; i < queue.length; i++)
+        if (canPlay(queue[i])) MapEntry(i, queue[i]),
+    ];

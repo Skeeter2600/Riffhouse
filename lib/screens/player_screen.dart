@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../audio/queue_notifier.dart';
+import '../audio/queue_order.dart';
+import '../providers/offline_provider.dart';
 import '../models/jellyfin_models.dart';
 import 'package:go_router/go_router.dart';
 import '../widgets/add_to_playlist_sheet.dart';
@@ -447,7 +449,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
         minChildSize: 0.3,
         maxChildSize: 0.9,
         expand: false,
-        builder: (_, scrollCtrl) => Column(
+        builder: (_, scrollCtrl) => Consumer(builder: (_, ref, __) {
+        final live = ref.watch(queueNotifierProvider);
+        final playability = ref.watch(playabilityProvider);
+        // Unplayable items are hidden, not removed; `entry.key` stays the
+        // real queue index for taps.
+        final entries = playableQueueEntries(live.tracks, playability.canPlay);
+        return Column(
           children: [
             Container(
               width: 40,
@@ -466,7 +474,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                       style:
                           Theme.of(context).textTheme.headlineSmall),
                   const Spacer(),
-                  Text('${queueState.tracks.length} tracks',
+                  Text('${entries.length} tracks',
                       style: const TextStyle(
                           color: AppColors.textMuted, fontSize: 13)),
                 ],
@@ -475,12 +483,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
             Expanded(
               child: ReorderableListView.builder(
                 scrollController: scrollCtrl,
-                itemCount: queueState.tracks.length,
+                itemCount: entries.length,
                 // ignore: deprecated_member_use
                 onReorder: (_, __) {},
                 itemBuilder: (_, i) {
-                  final t = queueState.tracks[i];
-                  final isCurrent = i == queueState.currentIndex;
+                  final qi = entries[i].key;
+                  final t = entries[i].value;
+                  final isCurrent = qi == live.currentIndex;
                   return ListTile(
                     key: ValueKey(t.id),
                     leading: CircleAvatar(
@@ -511,7 +520,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                     onTap: () {
                       ref
                           .read(queueNotifierProvider.notifier)
-                          .skipToQueueItem(i);
+                          .skipToQueueItem(qi);
                       Navigator.pop(ctx);
                     },
                   );
@@ -519,7 +528,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
               ),
             ),
           ],
-        ),
+        );
+        }),
       ),
     );
   }

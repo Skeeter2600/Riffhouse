@@ -20,6 +20,7 @@ import '../database/app_database.dart';
 import '../models/jellyfin_models.dart';
 import '../services/cache_service.dart';
 import '../offline/download_registry.dart';
+import '../offline/connectivity_monitor.dart';
 import '../offline/playability.dart';
 import '../offline/podcast_positions.dart';
 import 'next_episode.dart';
@@ -246,6 +247,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       if (index != null && index < _queue.length) {
         final trackId = _queue[index].id;
         if (index == _currentIndex && trackId == _activeTrackId) return;
+        // Server dropped: silently pass over what cannot play. Nothing is
+        // saved or marked for the skipped item.
+        if (await _skipIfUnplayable(index)) return;
+        if (_reordering || index >= _queue.length || _queue[index].id != trackId) {
+          return;
+        }
         _logTrackChange(index);
         _activeTrackId = trackId;
         _currentIndex = index;
@@ -283,6 +290,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         }
       }
     });
+
+    // Connectivity changes can make the current item unplayable (podcasts
+    // follow the internet, music follows the server).
+    final monitor = ConnectivityMonitor.instance;
+    void reevaluate() => unawaited(_skipIfUnplayable(_currentIndex));
+    monitor?.serverReachable.addListener(reevaluate);
+    monitor?.internetAvailable.addListener(reevaluate);
 
     // Re-emit playback state whenever the player state changes (play/pause/
     // buffering transitions).
@@ -552,6 +566,28 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     await _cancelCrossfade();
     await _player.stop();
     await super.stop();
+  }
+
+  /// If the track at [index] cannot play right now, moves on to the next
+  /// playable one (or pauses when there is none). The queue is untouched.
+  /// Returns true when [index] was unplayable and has been dealt with.
+  /// Jumps only ever go forward, so repeated calls cannot loop.
+  Future<bool> _skipIfUnplayable(int index) async {
+    if (index < 0 || index >= _queue.length) return false;
+    final playability = Playability.instance;
+    if (playability.canPlay(_queue[index])) return false;
+    final next = nextPlayableIndex(_queue, index + 1, playability.canPlay);
+    if (next == null) {
+      await _player.pause();
+      // Show the item we are parked on without touching its saved position.
+      _currentIndex = index;
+      _activeTrackId = _queue[index].id;
+      mediaItem.add(_trackToMediaItem(_queue[index]));
+      _emitPlaybackState();
+      return true;
+    }
+    await _player.seek(Duration.zero, index: next);
+    return true;
   }
 
   @override
