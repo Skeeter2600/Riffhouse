@@ -8,6 +8,7 @@ import '../models/jellyfin_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/art_placeholder.dart';
 
@@ -35,7 +36,11 @@ class _PlaylistAddTracksScreenState
 
   @override
   Widget build(BuildContext context) {
-    final allTracksAsync = ref.watch(tracksProvider);
+    // Offline only downloads are offered, and recommendations (which need
+    // the whole library and stream previews) are hidden.
+    final allTracksAsync = ref.watch(addableTracksProvider);
+    final offline =
+        ref.watch(offlineStatusProvider.select((s) => s.offline));
     final playlistTracksAsync =
         ref.watch(playlistTracksProvider(widget.playlistId));
     final service = ref.watch(musicServiceProvider);
@@ -90,6 +95,7 @@ class _PlaylistAddTracksScreenState
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (!offline) ...[
                     Container(
                       padding: const EdgeInsets.all(20),
                       decoration: BoxDecoration(
@@ -147,6 +153,7 @@ class _PlaylistAddTracksScreenState
                       ),
                     ),
                     const SizedBox(height: 36),
+                    ],
                     if (isLoading) ...[
                       const SizedBox(
                         width: 32,
@@ -278,7 +285,7 @@ class _PlaylistAddTracksScreenState
                     );
                   },
                 ),
-      bottomNavigationBar: SafeArea(
+      bottomNavigationBar: offline ? null : SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: SizedBox(

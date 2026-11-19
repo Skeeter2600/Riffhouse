@@ -12,6 +12,7 @@ import 'package:riffhouse/providers/library_provider.dart';
 import 'package:riffhouse/providers/database_provider.dart';
 import 'package:riffhouse/providers/offline_provider.dart';
 import 'package:riffhouse/screens/liked_songs_screen.dart';
+import 'package:riffhouse/screens/playlist_add_tracks_screen.dart';
 import 'package:riffhouse/services/favorites_store.dart';
 import 'package:riffhouse/services/music_service.dart';
 import 'package:riffhouse/services/playlist_service.dart';
@@ -116,6 +117,11 @@ class _StaleReadDb extends AppDatabase {
   @override
   Future<LocalPlaylist?> getLocalPlaylist(String jellyfinId) async =>
       row(jellyfinId, 'Road', '[]');
+}
+
+class _Library extends TracksNotifier {
+  @override
+  Future<List<JellyfinTrack>> build() async => [t('1'), t('2'), t('3')];
 }
 
 final _bump = StateProvider<int>((ref) => 0);
@@ -392,5 +398,51 @@ void main() {
       expect(rows.single.jellyfinId, 'p1');
       expect(rows.single.trackIdsJson, '[]');
     });
+  });
+
+  group('tracks offered for adding to playlists', () {
+    test('offline: only downloaded tracks', () async {
+      final c = ProviderContainer(overrides: [
+        offlineStatusProvider.overrideWith(() => _OfflineStatus()),
+        downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        tracksProvider.overrideWith(() => _Library()),
+        downloadedTracksProvider.overrideWith((ref) async => [t('2')]),
+      ]);
+      addTearDown(c.dispose);
+      expect((await c.read(addableTracksProvider.future)).map((x) => x.id),
+          ['2']);
+    });
+
+    test('online: the whole library', () async {
+      final c = ProviderContainer(overrides: [
+        downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        tracksProvider.overrideWith(() => _Library()),
+        downloadedTracksProvider.overrideWith((ref) async => [t('2')]),
+      ]);
+      addTearDown(c.dispose);
+      expect((await c.read(addableTracksProvider.future)).map((x) => x.id),
+          ['1', '2', '3']);
+    });
+  });
+
+  testWidgets('offline add-tracks screen offers downloads, no Smart Add',
+      (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        offlineStatusProvider.overrideWith(() => _OfflineStatus()),
+        downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        musicServiceProvider.overrideWithValue(null),
+        tracksProvider.overrideWith(() => _Library()),
+        downloadedTracksProvider.overrideWith((ref) async => [t('2')]),
+        playlistTracksProvider('p1').overrideWith((ref) async => const []),
+      ],
+      child: const MaterialApp(home: PlaylistAddTracksScreen(playlistId: 'p1')),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Search 1 tracks above to add manually'), findsOneWidget);
+    expect(find.textContaining('Smart Add'), findsNothing);
   });
 }

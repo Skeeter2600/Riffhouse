@@ -8,6 +8,7 @@ import 'package:shimmer/shimmer.dart';
 import '../models/jellyfin_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../theme/app_theme.dart';
 import '../utils/formatters.dart';
 import '../widgets/local_cover.dart';
@@ -332,7 +333,10 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                   final playlistService = ref.read(playlistServiceProvider);
                   List<String> trackIds = [];
                   if (selectedGenre != null) {
-                    final tracks = await ref.read(tracksProvider.future);
+                    // Offline, only downloads: a mix of the whole library
+                    // would pin tracks that cannot play.
+                    final tracks =
+                        await ref.read(addableTracksProvider.future);
                     final mixTracks = await playlistService.getSmartMix(
                       genreFilter: [selectedGenre!],
                       libraryTracks: tracks,

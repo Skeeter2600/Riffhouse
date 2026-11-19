@@ -77,6 +77,15 @@ final downloadedTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
   return ref.read(downloadRegistryProvider).downloadedTracks();
 });
 
+/// Tracks the playlist editors may offer: the whole library online, only
+/// downloads offline (nothing else could play, and adding pins it).
+final addableTracksProvider = FutureProvider<List<JellyfinTrack>>((ref) {
+  if (ref.watch(offlineStatusProvider.select((s) => s.offline))) {
+    return ref.watch(downloadedTracksProvider.future);
+  }
+  return ref.watch(tracksProvider.future);
+});
+
 /// A [Playability] that rebuilds its dependants when connectivity or the
 /// downloaded set changes.
 final playabilityProvider = Provider<Playability>((ref) {

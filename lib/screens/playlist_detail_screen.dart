@@ -9,6 +9,7 @@ import '../models/jellyfin_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import 'package:image_picker/image_picker.dart';
@@ -364,7 +365,9 @@ class PlaylistDetailScreen extends ConsumerWidget {
                           },
                   ),
 
-                  // Smart Add
+                  // Smart Add (recommendations need the server)
+                  if (!sheetRef.watch(
+                      offlineStatusProvider.select((s) => s.offline)))
                   ListTile(
                     leading: const Icon(Icons.auto_awesome_rounded, color: AppColors.primaryLight),
                     title: const Text('Smart Add Recommendations',
