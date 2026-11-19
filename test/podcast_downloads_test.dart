@@ -85,6 +85,14 @@ class _HangingAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// A real cache whose file deletion fails (a file the player still holds).
+class _LockedFileCache extends CacheService {
+  _LockedFileCache(super.db, {super.dio, super.audioDirectory});
+  @override
+  Future<void> deleteFile(File file) async =>
+      throw const FileSystemException('file in use');
+}
+
 class _NoServer extends Fake implements MusicService {}
 
 PodcastEpisode _ep(String guid, {String feed = 'f1', int day = 1}) =>
@@ -287,6 +295,21 @@ void main() {
     await PodcastService().markFinished('g1'); // must not throw
     expect(await db.getAllDownloadedEpisodes(), hasLength(1));
     expect(s.revision.value, isNonZero);
+  });
+
+  test('a locked file leaves the episode downloaded and registered',
+      () async {
+    final locked = _LockedFileCache(db,
+        dio: Dio()..httpClientAdapter = _BytesAdapter(), audioDirectory: dir);
+    final s = PodcastDownloadStore(db, locked);
+    PodcastDownloadStore.instance = s;
+    await s.download(_ep('g1'));
+    await expectLater(s.delete('g1'), throwsA(isA<FileSystemException>()));
+    expect(s.isDownloaded('g1'), isTrue);
+    expect(locked.getCachedPathSync('podcast_g1'), isNotNull);
+    expect(await db.getAllDownloadedEpisodes(), hasLength(1));
+    await PodcastService().markFinished('g1'); // does not throw either
+    expect(s.isDownloaded('g1'), isTrue);
   });
 
   test('an episode downloaded again after being heard survives load',

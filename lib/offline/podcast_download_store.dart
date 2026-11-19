@@ -66,7 +66,11 @@ class PodcastDownloadStore {
       await delete(guid);
     } catch (e) {
       logDebug('[PodcastDownloadStore] could not delete finished $guid: $e');
-      await _setPending({...await _pending(), guid});
+      try {
+        await _setPending({...await _pending(), guid});
+      } catch (e2) {
+        logDebug('[PodcastDownloadStore] could not remember $guid: $e2');
+      }
     }
   }
 
@@ -139,6 +143,7 @@ class PodcastDownloadStore {
       await db.deleteDownloadedEpisode(row.guid);
     }
     _episodes.clear();
+    await _setPending({});
     revision.value++;
   }
 
