@@ -1,0 +1,116 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:riffhouse/audio/queue_notifier.dart';
+import 'package:riffhouse/models/jellyfin_models.dart';
+import 'package:riffhouse/database/app_database.dart';
+import 'package:riffhouse/offline/download_registry.dart';
+import 'package:riffhouse/offline/podcast_download_store.dart';
+import 'package:riffhouse/providers/download_provider.dart';
+import 'package:riffhouse/providers/offline_provider.dart';
+import 'package:riffhouse/providers/podcast_download_provider.dart';
+import 'package:riffhouse/screens/player_screen.dart';
+import 'package:riffhouse/services/cache_service.dart';
+import 'package:drift/native.dart';
+
+class _FakeDownloads extends DownloadNotifier {
+  @override
+  DownloadState build() => const DownloadState();
+}
+
+class _FakeRegistry implements DownloadRegistry {
+  @override
+  bool isTrackDownloaded(String id) => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakePodcastDownloads extends PodcastDownloadNotifier {}
+
+class _FakeQueue extends StateNotifier<QueueState> implements QueueNotifier {
+  _FakeQueue(super.state);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+JellyfinTrack _t(String id) => JellyfinTrack(
+      id: id,
+      name: 'A fairly long song title to stress the layout',
+      artists: const ['Artist'],
+      albumArtist: 'Artist',
+      albumName: 'Album',
+      albumId: 'alb',
+      genres: const [],
+      durationMs: 200000,
+      serverId: id.startsWith('podcast_') ? '' : 's',
+    );
+
+Future<void> _pump(WidgetTester tester, JellyfinTrack track, Size size) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 2.625;
+  await tester.pumpWidget(ProviderScope(
+    overrides: [
+      downloadProvider.overrideWith(_FakeDownloads.new),
+      downloadRegistryProvider.overrideWithValue(_FakeRegistry()),
+      downloadRegistryRevisionProvider.overrideWithValue(0),
+      podcastDownloadProvider.overrideWith(_FakePodcastDownloads.new),
+      podcastDownloadRevisionProvider.overrideWithValue(0),
+      queueNotifierProvider.overrideWith((ref) => _FakeQueue(QueueState(
+            tracks: [track],
+            isPlaying: true,
+            duration: const Duration(minutes: 3),
+            position: const Duration(seconds: 30),
+          ))),
+    ],
+    child: const MaterialApp(home: PlayerScreen()),
+  ));
+  await tester.pump();
+}
+
+void main() {
+  late AppDatabase db;
+  setUp(() {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    PodcastDownloadStore.instance = PodcastDownloadStore(db, CacheService(db));
+  });
+  tearDown(() => db.close());
+
+
+  void expectUsable(WidgetTester tester, Size physical, Finder f) {
+    expect(tester.takeException(), isNull);
+    expect(f, findsOneWidget);
+    final screen = Offset.zero &
+        Size(physical.width / 2.625, physical.height / 2.625);
+    expect(screen.contains(tester.getCenter(f)), isTrue);
+    expect(f.hitTestable(), findsOneWidget);
+  }
+
+  testWidgets('landscape music player: no overflow, controls reachable',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    const size = Size(2400, 1080);
+    await _pump(tester, _t('t1'), size);
+    expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
+    expect(find.byIcon(Icons.queue_music_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.playlist_add_rounded), findsOneWidget);
+  });
+
+  testWidgets('landscape podcast player: skip episode hittable',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    const size = Size(2400, 1080);
+    await _pump(tester, _t('podcast_g1'), size);
+    expectUsable(tester, size, find.byKey(const Key('player-skip-episode')));
+    expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
+  });
+
+  testWidgets('portrait player still renders without overflow',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    const size = Size(1080, 2400);
+    await _pump(tester, _t('t1'), size);
+    expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
+  });
+}
