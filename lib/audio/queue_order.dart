@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:just_audio/just_audio.dart' show LoopMode;
+
 import '../models/jellyfin_models.dart';
 
 /// Pure queue-ordering helpers used by the audio handler's shuffle support.
@@ -106,4 +108,20 @@ int? wrapPlayableIndex(
     if (canPlay(queue[i])) return i;
   }
   return null;
+}
+
+/// Where "previous" should seek (after the restart-if-past-5s rule), or null
+/// to restart the current track. Mirrors just_audio: repeat-one restarts,
+/// repeat-all wraps from the start to the last playable track.
+int? previousTarget(
+  List<JellyfinTrack> queue,
+  int current,
+  LoopMode loopMode,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  if (loopMode == LoopMode.one) return null;
+  final prev = previousPlayableIndex(queue, current - 1, canPlay);
+  if (prev != null || loopMode != LoopMode.all) return prev;
+  final last = previousPlayableIndex(queue, queue.length - 1, canPlay);
+  return last == current ? null : last;
 }

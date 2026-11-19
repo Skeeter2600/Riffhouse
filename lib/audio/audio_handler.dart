@@ -577,8 +577,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// playable one (wrapping on repeat-all, or after trying smart continue),
   /// else pauses. The queue is only ever appended to, never trimmed.
   /// `handled` is true when [index] was unplayable; `jumped` when playback
-  /// was moved to another track. Forward jumps raise the index; the single
-  /// repeat-all wrap lands on a playable track, so calls cannot loop.
+  /// was moved to another track. Jumps go forward, or wrap once to the first
+  /// playable track on repeat-all; the target is always playable, so a jump
+  /// cannot re-trigger itself.
   Future<({bool handled, bool jumped})> _skipIfUnplayable(int index) async {
     const none = (handled: false, jumped: false);
     if (index < 0 || index >= _queue.length) return none;
@@ -639,8 +640,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       if (_player.position > const Duration(seconds: 5)) {
         await seek(Duration.zero);
       } else {
-        final prev = previousPlayableIndex(
-            _queue, _currentIndex - 1, Playability.instance.canPlay);
+        final prev = previousTarget(_queue, _currentIndex, _player.loopMode,
+            Playability.instance.canPlay);
         if (prev != null) {
           await _player.seek(Duration.zero, index: prev);
         } else {

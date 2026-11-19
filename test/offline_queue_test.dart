@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:riffhouse/audio/queue_order.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
 
@@ -42,6 +43,23 @@ void main() {
     test('returns null when nothing playable lies behind', () {
       expect(previousPlayableIndex(queue, 3, (t) => t.id == 'e'), isNull);
       expect(previousPlayableIndex(queue, -1, (_) => true), isNull);
+    });
+  });
+
+  group('previousTarget', () {
+    test('off: nearest earlier playable, null (restart) at the start', () {
+      expect(previousTarget(queue, 4, LoopMode.off, onlyAE), 0);
+      expect(previousTarget(queue, 0, LoopMode.off, onlyAE), isNull);
+    });
+
+    test('one: always restarts the current track', () {
+      expect(previousTarget(queue, 4, LoopMode.one, onlyAE), isNull);
+    });
+
+    test('all: wraps to the last playable track from index 0', () {
+      expect(previousTarget(queue, 0, LoopMode.all, onlyAE), 4);
+      expect(previousTarget(queue, 4, LoopMode.all, onlyAE), 0);
+      expect(previousTarget(queue, 0, LoopMode.all, (t) => t.id == 'a'), isNull);
     });
   });
 
