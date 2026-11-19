@@ -144,8 +144,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                         _buildTopBar(queueState),
                         const SizedBox(height: 20),
                         _buildArt(artUrl,
-                            maxSide:
-                                math.max(120.0, constraints.maxHeight * 0.4)),
+                            maxSide: constraints.maxHeight < 600
+                                ? math.max(120.0, constraints.maxHeight * 0.4)
+                                : double.infinity),
                         const SizedBox(height: 32),
                         _buildTrackInfo(track),
                         const SizedBox(height: 24),

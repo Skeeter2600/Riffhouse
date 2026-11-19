@@ -155,6 +155,15 @@ void main() {
     });
   }
 
+  testWidgets('normal portrait phone: art keeps full width minus 64',
+      (tester) async {
+    addTearDown(tester.view.reset);
+    const size = Size(1080, 2400);
+    await _pump(tester, _t('t1'), size);
+    final art = find.byType(AspectRatio).first;
+    expect(tester.getSize(art).width, closeTo(1080 / 2.625 - 64, 0.01));
+  });
+
   testWidgets('portrait player still renders without overflow', (tester) async {
     addTearDown(tester.view.reset);
     const size = Size(1080, 2400);

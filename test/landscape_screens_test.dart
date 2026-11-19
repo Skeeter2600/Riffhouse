@@ -228,9 +228,30 @@ void main() {
     await _expectScrollsTo(tester, find.text('Clear All Downloads'));
   });
 
-  testWidgets('landscape login scrolls', (tester) async {
+  testWidgets('landscape login: Connect button reachable', (tester) async {
     await _pump(tester, const LoginScreen(), _landscape);
+    await tester.pump(const Duration(seconds: 3)); // entrance animations
+    final connect = find.text('Connect');
+    await tester.ensureVisible(connect);
+    await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.byType(SingleChildScrollView), findsWidgets);
+    expect(connect.hitTestable(), findsOneWidget);
   });
+
+  for (final size in const [Size(1080, 2400), _landscape]) {
+    testWidgets('downloads empty state visible at $size', (tester) async {
+      await _pump(tester, const DownloadsScreen(), size, extra: [
+        cachedTracksProvider.overrideWith(() => _Cached(const [])),
+        tracksProvider.overrideWith(() => _Tracks()),
+      ]);
+      expect(tester.takeException(), isNull);
+      expect(find.text('No downloads yet'), findsOneWidget);
+      final y = tester.getCenter(find.text('No downloads yet')).dy;
+      final h = size.height / _dpr;
+      if (size.height > size.width) {
+        // Centred in the space under the header, not at the top.
+        expect(y, greaterThan(h * 0.4));
+      }
+    });
+  }
 }
