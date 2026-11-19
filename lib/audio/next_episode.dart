@@ -10,7 +10,10 @@ PodcastEpisode? nextEpisodeInSeries({
   required Set<String> excludedGuids,
   required bool Function(PodcastEpisode) canPlay,
 }) {
-  final sorted = [...episodes]..sort((a, b) => a.pubDate.compareTo(b.pubDate));
+  final sorted = [...episodes]..sort((a, b) {
+      final c = a.pubDate.compareTo(b.pubDate);
+      return c != 0 ? c : a.guid.compareTo(b.guid);
+    });
   final i = sorted.indexWhere((e) => e.guid == currentGuid);
   if (i < 0) return null;
   for (final e in sorted.skip(i + 1)) {

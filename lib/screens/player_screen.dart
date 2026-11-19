@@ -392,7 +392,13 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   padding: const EdgeInsets.symmetric(horizontal: 24),
                   child: PlayerControlsRow(
                     queueState: queueState,
-                    queueNotifier: queueNotifier,
+                    onPlay: queueNotifier.play,
+                    onPause: queueNotifier.pause,
+                    onPrevious: queueNotifier.skipToPrevious,
+                    onNext: queueNotifier.skipToNext,
+                    onSkipEpisode: queueNotifier.skipEpisode,
+                    onShuffleMode: queueNotifier.setShuffleMode,
+                    onRepeatMode: queueNotifier.setRepeatMode,
                   ),
                 ),
 
@@ -527,12 +533,24 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 /// Podcast: back 15, play/pause, forward 15, skip episode.
 class PlayerControlsRow extends StatelessWidget {
   final QueueState queueState;
-  final QueueNotifier queueNotifier;
+  final VoidCallback onPlay;
+  final VoidCallback onPause;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+  final VoidCallback onSkipEpisode;
+  final void Function(AudioServiceShuffleMode) onShuffleMode;
+  final void Function(AudioServiceRepeatMode) onRepeatMode;
 
   const PlayerControlsRow({
     super.key,
     required this.queueState,
-    required this.queueNotifier,
+    required this.onPlay,
+    required this.onPause,
+    required this.onPrevious,
+    required this.onNext,
+    required this.onSkipEpisode,
+    required this.onShuffleMode,
+    required this.onRepeatMode,
   });
 
   @override
@@ -541,8 +559,7 @@ class PlayerControlsRow extends StatelessWidget {
     final playPause = _PlayPauseButton(
       isPlaying: queueState.isPlaying,
       isLoading: queueState.isLoading,
-      onPressed: () =>
-          queueState.isPlaying ? queueNotifier.pause() : queueNotifier.play(),
+      onPressed: queueState.isPlaying ? onPause : onPlay,
     );
 
     if (isPodcast) {
@@ -552,20 +569,20 @@ class PlayerControlsRow extends StatelessWidget {
           _ControlIconButton(
             icon: Icons.replay_10_rounded,
             size: 36,
-            onPressed: queueNotifier.skipToPrevious,
+            onPressed: onPrevious,
           ),
           playPause,
           _ControlIconButton(
             icon: Icons.forward_10_rounded,
             size: 36,
-            onPressed: queueNotifier.skipToNext,
+            onPressed: onNext,
           ),
           IconButton(
             key: const Key('player-skip-episode'),
             tooltip: 'Skip episode',
             icon: const Icon(Icons.skip_next_rounded,
                 color: AppColors.textSecondary, size: 36),
-            onPressed: queueNotifier.skipEpisode,
+            onPressed: onSkipEpisode,
           ),
         ],
       );
@@ -585,7 +602,7 @@ class PlayerControlsRow extends StatelessWidget {
           onPressed: () {
             final isShuffled =
                 queueState.shuffleMode == AudioServiceShuffleMode.all;
-            queueNotifier.setShuffleMode(isShuffled
+            onShuffleMode(isShuffled
                 ? AudioServiceShuffleMode.none
                 : AudioServiceShuffleMode.all);
           },
@@ -593,13 +610,13 @@ class PlayerControlsRow extends StatelessWidget {
         _ControlIconButton(
           icon: Icons.skip_previous_rounded,
           size: 36,
-          onPressed: queueNotifier.skipToPrevious,
+          onPressed: onPrevious,
         ),
         playPause,
         _ControlIconButton(
           icon: Icons.skip_next_rounded,
           size: 36,
-          onPressed: queueNotifier.skipToNext,
+          onPressed: onNext,
         ),
         IconButton(
           icon: Icon(
@@ -617,7 +634,7 @@ class PlayerControlsRow extends StatelessWidget {
                 : queueState.repeatMode == AudioServiceRepeatMode.all
                     ? AudioServiceRepeatMode.one
                     : AudioServiceRepeatMode.none;
-            queueNotifier.setRepeatMode(nextMode);
+            onRepeatMode(nextMode);
           },
         ),
       ],

@@ -23,6 +23,7 @@ import '../offline/download_registry.dart';
 import '../offline/playability.dart';
 import '../offline/podcast_positions.dart';
 import 'next_episode.dart';
+import 'podcast_resume.dart';
 import '../services/favorites_store.dart';
 import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
@@ -271,7 +272,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         unawaited(_savePlaybackState());
         unawaited(_savePlaybackPositionImmediately(Duration.zero,
             podcast: false));
-        _podcastPositionReady = false;
+        _positionGate.begin(trackId);
         if (trackId.startsWith('podcast_')) {
           unawaited(_resumePodcast(trackId));
         }
@@ -303,7 +304,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           if (currentTrack.id.startsWith('podcast_')) {
             final guid = currentTrack.id.substring('podcast_'.length);
             final podcastService = PodcastService();
-            _podcastPositionReady = false;
+            _positionGate.invalidate();
             unawaited(podcastService.markFinished(guid));
             unawaited(PodcastPositions.clear(guid));
           } else if (!_currentTrackCountedAsListen) {
@@ -542,6 +543,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   @override
   Future<void> pause() async {
     await _cancelCrossfade();
+    unawaited(_savePodcastPosition(_player.position));
     await _player.pause();
   }
 
@@ -783,11 +785,26 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         if (cur != null && cur.startsWith('podcast_')) {
           await _savePodcastPosition(_player.position);
         }
+        // Stop saves so a late tick cannot overwrite the old episode's
+        // position with the next one.
+        _positionGate.invalidate();
         await _cancelCrossfade();
-        if (_player.hasNext && _currentIndex < _queue.length - 1) {
+        // A preload may be in flight; let it land before deciding.
+        final inFlight = _smartContinueFuture;
+        if (inFlight != null) await inFlight;
+        bool hasNext() => _player.hasNext && _currentIndex < _queue.length - 1;
+        var action = resolveSkip(hasNext: hasNext());
+        if (action == SkipAction.continueSeries) {
+          final appended = await _handleSmartContinue(autoPlay: true);
+          action = resolveSkip(hasNext: false, continueAppended: appended);
+        }
+        if (action == SkipAction.next) {
           await _player.seekToNext();
-        } else {
-          await _handleSmartContinue(autoPlay: true);
+        } else if (action == SkipAction.stop) {
+          // Nothing to advance to: stay on the (unheard) episode, paused,
+          // with its position already saved.
+          await _player.pause();
+          if (cur != null) _positionGate.markReady(cur);
         }
       case actionToggleFavorite:
         final track = _likeableTrack;
@@ -2039,12 +2056,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
   /// False from a track change until a podcast's resume seek has settled, so
   /// the transient position 0 never overwrites a saved resume point.
-  bool _podcastPositionReady = false;
+  final PodcastPositionGate _positionGate = PodcastPositionGate();
 
   Future<void> _savePodcastPosition(Duration position) async {
     final id = _activeTrackId;
     if (id == null || !id.startsWith('podcast_')) return;
-    if (!_podcastPositionReady || position <= Duration.zero) return;
+    if (!_positionGate.allowSave(id, position)) return;
     try {
       await PodcastPositions.save(id.substring('podcast_'.length), position);
     } catch (_) {}
@@ -2058,14 +2075,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           ? _queue[_currentIndex].durationMs
           : 0;
       if (saved != null &&
-          saved > Duration.zero &&
-          (durMs <= 0 ||
-              saved < Duration(milliseconds: durMs) - const Duration(seconds: 30))) {
+          shouldResume(saved, Duration(milliseconds: durMs))) {
         await _player.seek(saved);
       }
     } catch (_) {
     } finally {
-      if (_activeTrackId == trackId) _podcastPositionReady = true;
+      _positionGate.markReady(trackId);
     }
   }
 
@@ -2191,27 +2206,30 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   // Smart Continue
   // ---------------------------------------------------------------------------
 
-  bool _isSmartContinueLoading = false;
+  Future<bool>? _smartContinueFuture;
 
-  Future<void> _handleSmartContinue({bool autoPlay = false}) async {
-    if (_isSmartContinueLoading) return;
-    if (_queue.isEmpty) return;
+  /// Returns true if tracks were appended. A call during an in-flight
+  /// continue joins it instead of starting another.
+  Future<bool> _handleSmartContinue({bool autoPlay = false}) {
+    final running = _smartContinueFuture;
+    if (running != null) return running;
+    if (_queue.isEmpty) return Future.value(false);
+    final f = _runSmartContinue(autoPlay: autoPlay);
+    _smartContinueFuture = f;
+    return f.whenComplete(() => _smartContinueFuture = null).then((v) => v);
+  }
 
-    _isSmartContinueLoading = true;
+  Future<bool> _runSmartContinue({bool autoPlay = false}) async {
     try {
       final currentTrack =
           _queue[_currentIndex < _queue.length ? _currentIndex : _queue.length - 1];
       final isPodcast = currentTrack.id.startsWith('podcast_');
 
-      if (isPodcast) {
-        await _continuePodcast(currentTrack, autoPlay: autoPlay);
-      } else {
-        await _continueMusic(autoPlay: autoPlay);
-      }
+      return isPodcast
+          ? await _continuePodcast(currentTrack, autoPlay: autoPlay)
+          : await _continueMusic(autoPlay: autoPlay);
     } catch (_) {
-      // Ignore error
-    } finally {
-      _isSmartContinueLoading = false;
+      return false;
     }
   }
 
@@ -2236,7 +2254,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     return _queue;
   }
 
-  Future<void> _continuePodcast(JellyfinTrack currentTrack,
+  Future<bool> _continuePodcast(JellyfinTrack currentTrack,
       {bool autoPlay = false}) async {
     final podcastService = PodcastService();
     final feedId = currentTrack.albumId.startsWith('podcast_')
@@ -2251,7 +2269,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         break;
       }
     }
-    if (targetFeed == null) return;
+    if (targetFeed == null) return false;
 
     final episodes = await podcastService.fetchEpisodes(targetFeed);
     final queueGuids = _queue
@@ -2267,11 +2285,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       excludedGuids: queueGuids,
       canPlay: (ep) => Playability.instance.canPlay(ep.toJellyfinTrack()),
     );
-    if (next == null) return;
+    if (next == null) return false;
     await _appendTracksToQueue([next.toJellyfinTrack()], autoPlay: autoPlay);
+    return true;
   }
 
-  Future<void> _continueMusic({bool autoPlay = false}) async {
+  Future<bool> _continueMusic({bool autoPlay = false}) async {
     final libraryTracks = await _getLibraryTracks();
     final excludedIds = _queue.map((t) => t.id).toSet();
 
@@ -2282,9 +2301,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       count: 5,
     );
 
-    if (newTracks.isNotEmpty) {
-      await _appendTracksToQueue(newTracks, autoPlay: autoPlay);
-    }
+    if (newTracks.isEmpty) return false;
+    await _appendTracksToQueue(newTracks, autoPlay: autoPlay);
+    return true;
   }
 
   Future<void> _appendTracksToQueue(List<JellyfinTrack> newTracks,

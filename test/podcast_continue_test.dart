@@ -54,6 +54,20 @@ void main() {
     test('respects canPlay', () {
       expect(next(canPlay: (e) => e.guid != 'g4'), 'g5');
     });
+    test('equal pubDate ties break by guid', () {
+      final a = PodcastEpisode(
+          guid: 'a', title: '', description: '', streamUrl: '',
+          pubDate: DateTime(2026, 2, 1), imageUrl: '',
+          duration: Duration.zero, podcastFeedId: 'f',
+          podcastTitle: 't', podcastPublisher: 'p');
+      final b = PodcastEpisode(
+          guid: 'b', title: '', description: '', streamUrl: '',
+          pubDate: DateTime(2026, 2, 1), imageUrl: '',
+          duration: Duration.zero, podcastFeedId: 'f',
+          podcastTitle: 't', podcastPublisher: 'p');
+      expect(next(current: 'a', listened: {}, eps: [b, a]), 'b');
+      expect(next(current: 'b', listened: {}, eps: [a, b]), isNull);
+    });
     test('null when current missing', () {
       expect(next(current: 'nope'), isNull);
     });
