@@ -29,9 +29,17 @@ class TrackCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final service = ref.watch(musicServiceProvider);
-    final imageUrl = (service != null && track.imageTag != null)
-        ? service.getImageUrl(track.id, track.imageTag!)
-        : null;
+    // Same order as the player: the track's own art, else the album's.
+    final String? imageUrl;
+    if (service == null) {
+      imageUrl = null;
+    } else if (track.imageTag != null && track.imageTag!.isNotEmpty) {
+      imageUrl = service.getImageUrl(track.id, track.imageTag!);
+    } else if (track.albumId.isNotEmpty) {
+      imageUrl = service.getAlbumArtUrl(track.albumId);
+    } else {
+      imageUrl = null;
+    }
 
     return InkWell(
       borderRadius: BorderRadius.circular(12),

@@ -21,6 +21,7 @@ import '../screens/smart_mix_detail_screen.dart';
 import '../screens/daily_mix_config_screen.dart';
 import '../screens/downloads_screen.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../providers/update_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mini_player.dart';
@@ -58,6 +59,8 @@ class _ShellScaffoldState extends ConsumerState<_ShellScaffold> {
     });
 
     final currentIndex = widget.navigationShell.currentIndex;
+    final offline =
+        ref.watch(offlineStatusProvider.select((s) => s.offline));
 
 
     return PopScope(
@@ -70,20 +73,25 @@ class _ShellScaffoldState extends ConsumerState<_ShellScaffold> {
       },
       child: Scaffold(
         backgroundColor: AppColors.background,
-        body: Stack(
+        // Offline: the badge gets its own strip under the status bar and the
+        // tabs lay out below it, so it never covers a centred title.
+        // The tree shape stays fixed either way so toggling never remounts
+        // the tab navigators (which would lose each tab's stack).
+        body: Column(
           children: [
-            widget.navigationShell,
-            // Top-centre: tab app bars keep actions at the right. Ignores
-            // pointers so it never swallows a tap.
-            const SafeArea(
-              child: IgnorePointer(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: OfflineBadge(),
-                  ),
+            if (offline)
+              const SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.only(top: 4, bottom: 2),
+                  child: Center(child: OfflineBadge()),
                 ),
+              ),
+            Expanded(
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: offline,
+                child: widget.navigationShell,
               ),
             ),
           ],

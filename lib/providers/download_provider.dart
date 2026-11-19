@@ -234,7 +234,17 @@ class DownloadNotifier extends Notifier<DownloadState> {
   Future<void> backfillArt() async {
     final service = ref.read(musicServiceProvider);
     if (service == null) return;
-    final tags = _knownAlbumTags();
+    // At startup the album list is usually still loading; wait for it so
+    // album cards' tagged art is fetched too, not just the track art.
+    var tags = _knownAlbumTags();
+    if (tags.isEmpty) {
+      try {
+        final albums = await ref
+            .read(albumsProvider.future)
+            .timeout(const Duration(seconds: 60));
+        tags = {for (final a in albums) a.id: a.imageTag};
+      } catch (_) {}
+    }
     for (final t in await DownloadRegistry.instance.downloadedTracks()) {
       await _prefetchArt(service, t, tags);
     }
