@@ -7,7 +7,6 @@ import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
 import '../offline/connectivity_monitor.dart';
 import '../offline/podcast_download_store.dart';
-import '../utils/log.dart';
 
 class PodcastService {
   static const String _listenedPrefsKey = 'listened_podcast_episodes';
@@ -455,11 +454,7 @@ class PodcastService {
   /// The episode was played to the end: remember that, and drop its download.
   Future<void> markFinished(String guid) async {
     await markAsListened(guid, true);
-    try {
-      await PodcastDownloadStore.instance.delete(guid);
-    } catch (e) {
-      logDebug('[PodcastService] could not delete finished $guid: $e');
-    }
+    await PodcastDownloadStore.instance.deleteFinished(guid);
   }
 
   String _sanitizeDescription(String html) {

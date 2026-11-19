@@ -289,17 +289,31 @@ void main() {
     expect(s.revision.value, isNonZero);
   });
 
-  test('load cleans up finished episodes that are still downloaded',
+  test('an episode downloaded again after being heard survives load',
       () async {
-    await store.download(_ep('g1'));
-    await store.download(_ep('g2'));
     SharedPreferences.setMockInitialValues({
       'listened_podcast_episodes': ['g1'],
     });
+    await store.download(_ep('g1'));
     final fresh = PodcastDownloadStore(db, cache);
     await fresh.load();
-    expect(fresh.all.map((e) => e.guid), ['g2']);
+    expect(fresh.isDownloaded('g1'), isTrue);
+  });
+
+  test('a delete that failed after finishing is retried on the next load',
+      () async {
+    final stuck = _StuckCache(db,
+        dio: Dio()..httpClientAdapter = _BytesAdapter(), audioDirectory: dir);
+    final s = PodcastDownloadStore(db, stuck);
+    PodcastDownloadStore.instance = s;
+    await s.download(_ep('g1'));
+    await PodcastService().markFinished('g1');
     expect(await db.getAllDownloadedEpisodes(), hasLength(1));
+
+    final fresh = PodcastDownloadStore(db, cache);
+    await fresh.load();
+    expect(fresh.all, isEmpty);
+    expect(await db.getAllDownloadedEpisodes(), isEmpty);
     expect(cache.getCachedPathSync('podcast_g1'), isNull);
   });
 

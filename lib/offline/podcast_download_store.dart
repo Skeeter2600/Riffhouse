@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../database/app_database.dart';
 import '../models/podcast_episode.dart';
 import '../services/cache_service.dart';
-import '../services/podcast_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/log.dart';
 import 'app_image_cache.dart';
 
@@ -44,20 +44,44 @@ class PodcastDownloadStore {
             podcastPublisher: r.podcastPublisher,
           ))));
     revision.value++;
-    await _sweepFinished();
+    await _retryPendingDeletes();
   }
 
-  /// Episodes finished earlier whose clean-up never ran (the app was closed or
-  /// the delete failed) are removed now.
-  Future<void> _sweepFinished() async {
-    final listened = await PodcastService().getListenedEpisodes();
-    for (final guid in _episodes.keys.where(listened.contains).toList()) {
+  static const pendingDeletesKey = 'podcast_pending_deletes_v1';
+
+  Future<Set<String>> _pending() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getStringList(pendingDeletesKey) ?? []).toSet();
+  }
+
+  Future<void> _setPending(Set<String> guids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(pendingDeletesKey, guids.toList());
+  }
+
+  /// Deletes a finished episode. If that fails the guid is remembered and the
+  /// delete is retried at the next [load].
+  Future<void> deleteFinished(String guid) async {
+    try {
+      await delete(guid);
+    } catch (e) {
+      logDebug('[PodcastDownloadStore] could not delete finished $guid: $e');
+      await _setPending({...await _pending(), guid});
+    }
+  }
+
+  Future<void> _retryPendingDeletes() async {
+    final pending = await _pending();
+    if (pending.isEmpty) return;
+    for (final guid in pending.toList()) {
       try {
         await delete(guid);
+        pending.remove(guid);
       } catch (e) {
-        logDebug('[PodcastDownloadStore] sweep of $guid failed: $e');
+        logDebug('[PodcastDownloadStore] retry of $guid failed: $e');
       }
     }
+    await _setPending(pending);
   }
 
   /// The episode has a row and its audio file is on disk.
@@ -86,6 +110,9 @@ class PodcastDownloadStore {
       downloadedAt: DateTime.now(),
     ));
     _episodes[ep.guid] = ep;
+    // Downloaded again on purpose: an earlier failed clean-up no longer applies.
+    final pending = await _pending();
+    if (pending.remove(ep.guid)) await _setPending(pending);
     revision.value++;
     if (ep.imageUrl.isNotEmpty) await AppImageCache.prefetch(ep.imageUrl);
   }
