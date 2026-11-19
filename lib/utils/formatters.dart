@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:intl/intl.dart';
 
 /// Track length as `m:ss`.
@@ -38,4 +39,10 @@ String formatBytes(int bytes) {
   if (bytes < mb) return '${(bytes / kb).toStringAsFixed(0)} KB';
   if (bytes < gb) return '${(bytes / mb).toStringAsFixed(1)} MB';
   return '${(bytes / gb).toStringAsFixed(2)} GB';
+}
+
+/// Grid columns for card grids: about one column per 180 dp, at least two.
+int gridColumns(BuildContext context) {
+  final columns = MediaQuery.sizeOf(context).width ~/ 180;
+  return columns < 2 ? 2 : columns;
 }

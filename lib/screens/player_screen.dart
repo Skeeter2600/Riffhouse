@@ -133,20 +133,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                   return _buildLandscape(constraints, artUrl, track, queueState,
                       queueNotifier, progress);
                 }
-                return Column(
-                  children: [
-                    _buildTopBar(queueState),
-                    const SizedBox(height: 20),
-                    _buildArt(artUrl),
-                    const SizedBox(height: 32),
-                    _buildTrackInfo(track),
-                    const SizedBox(height: 24),
-                    _buildSeekBar(queueState, queueNotifier, progress),
-                    const SizedBox(height: 16),
-                    _buildControls(queueState, queueNotifier),
-                    const SizedBox(height: 24),
-                    _buildExtras(track),
-                  ],
+                // Scrolls when the window is too short (short phones, small
+                // landscape windows); identical to a plain Column otherwise.
+                return SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints:
+                        BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Column(
+                      children: [
+                        _buildTopBar(queueState),
+                        const SizedBox(height: 20),
+                        _buildArt(artUrl,
+                            maxSide:
+                                math.max(120.0, constraints.maxHeight * 0.4)),
+                        const SizedBox(height: 32),
+                        _buildTrackInfo(track),
+                        const SizedBox(height: 24),
+                        _buildSeekBar(queueState, queueNotifier, progress),
+                        const SizedBox(height: 16),
+                        _buildControls(queueState, queueNotifier),
+                        const SizedBox(height: 24),
+                        _buildExtras(track),
+                      ],
+                    ),
+                  ),
                 );
               },
             ),
@@ -249,47 +259,53 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
-  Widget _buildArt(String? artUrl, {double horizontalPadding = 32}) {
+  Widget _buildArt(String? artUrl,
+      {double horizontalPadding = 32, double maxSide = double.infinity}) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
-      child: Hero(
-        tag: 'player_art',
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primary.withValues(alpha: 0.3),
-                blurRadius: 40,
-                spreadRadius: 4,
-                offset: const Offset(0, 12),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxSide),
+          child: Hero(
+            tag: 'player_art',
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.3),
+                    blurRadius: 40,
+                    spreadRadius: 4,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: artUrl != null
-                  ? CachedNetworkImage(
-                      imageUrl: artUrl,
-                      cacheManager: AppImageCache.manager,
-                      cacheKey: AppImageCache.keyFor(artUrl),
-                      fit: BoxFit.cover,
-                      placeholder: (_, __) => Container(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: artUrl != null
+                      ? CachedNetworkImage(
+                          imageUrl: artUrl,
+                          cacheManager: AppImageCache.manager,
+                          cacheKey: AppImageCache.keyFor(artUrl),
+                          fit: BoxFit.cover,
+                          placeholder: (_, __) => Container(
+                              color: AppColors.card,
+                              child: const Icon(Icons.album,
+                                  size: 80, color: AppColors.textMuted)),
+                          errorWidget: (_, __, ___) => Container(
+                              color: AppColors.card,
+                              child: const Icon(Icons.album,
+                                  size: 80, color: AppColors.textMuted)),
+                        )
+                      : Container(
                           color: AppColors.card,
                           child: const Icon(Icons.album,
-                              size: 80, color: AppColors.textMuted)),
-                      errorWidget: (_, __, ___) => Container(
-                          color: AppColors.card,
-                          child: const Icon(Icons.album,
-                              size: 80, color: AppColors.textMuted)),
-                    )
-                  : Container(
-                      color: AppColors.card,
-                      child: const Icon(Icons.album,
-                          size: 80, color: AppColors.textMuted),
-                    ),
+                              size: 80, color: AppColors.textMuted),
+                        ),
+                ),
+              ),
             ),
           ),
         ),

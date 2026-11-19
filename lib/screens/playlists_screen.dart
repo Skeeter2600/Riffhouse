@@ -9,6 +9,7 @@ import '../models/jellyfin_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../theme/app_theme.dart';
+import '../utils/formatters.dart';
 import '../widgets/local_cover.dart';
 import '../services/favorites_store.dart';
 import 'liked_songs_screen.dart';
@@ -51,13 +52,13 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
         ],
       ),
       body: playlistsAsync.when(
-        loading: () => _buildShimmer(),
+        loading: () => _buildShimmer(context),
         error: (e, _) => RefreshIndicator(
           onRefresh: () => ref.read(playlistsProvider.notifier).refresh(),
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             children: [
-              SizedBox(height: MediaQuery.of(context).size.height * 0.3),
+              const SizedBox(height: 96),
               Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -141,7 +142,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                       ? ListView(
                           physics: const AlwaysScrollableScrollPhysics(),
                           children: [
-                            SizedBox(height: MediaQuery.of(context).size.height * 0.2),
+                            const SizedBox(height: 64),
                             Center(
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
@@ -163,9 +164,8 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.symmetric(
                               horizontal: 16, vertical: 12),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 2,
+                          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: gridColumns(context),
                             childAspectRatio: 0.8,
                             mainAxisSpacing: 16,
                             crossAxisSpacing: 16,
@@ -197,11 +197,11 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
     );
   }
 
-  Widget _buildShimmer() {
+  Widget _buildShimmer(BuildContext context) {
     return GridView.builder(
       padding: const EdgeInsets.all(16),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: gridColumns(context),
         childAspectRatio: 0.8,
         mainAxisSpacing: 16,
         crossAxisSpacing: 16,
@@ -225,7 +225,7 @@ class _PlaylistsScreenState extends ConsumerState<PlaylistsScreen> {
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          SizedBox(height: MediaQuery.of(context).size.height * 0.25),
+          const SizedBox(height: 80),
           Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,

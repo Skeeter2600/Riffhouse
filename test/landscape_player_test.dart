@@ -136,6 +136,25 @@ void main() {
     }
   }
 
+  // Portrait layout also serves windows too narrow for the landscape layout
+  // (600x400 dp) and short phones: it must scroll rather than overflow.
+  for (final logical in const [Size(600, 400), Size(360, 560)]) {
+    testWidgets('short window $logical: portrait player scrolls to controls',
+        (tester) async {
+      addTearDown(tester.view.reset);
+      final size = logical * 2.625;
+      await _pump(tester, _t('podcast_g1'), size);
+      final play = find.byKey(const Key('player-play-pause'));
+      await tester.ensureVisible(play);
+      await tester.pump();
+      expectUsable(tester, size, play);
+      final skip = find.byKey(const Key('player-skip-episode'));
+      await tester.ensureVisible(skip);
+      await tester.pump();
+      expectUsable(tester, size, skip);
+    });
+  }
+
   testWidgets('portrait player still renders without overflow', (tester) async {
     addTearDown(tester.view.reset);
     const size = Size(1080, 2400);

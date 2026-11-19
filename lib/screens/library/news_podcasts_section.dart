@@ -221,14 +221,19 @@ class _PodcastHomeCard extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
+                          Flexible(
+                            child: Row(
                             children: [
-                              Text(
-                                formatRelativeDate(episode.pubDate, shortWeekday: true),
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.7),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
+                              Flexible(
+                                child: Text(
+                                  formatRelativeDate(episode.pubDate, shortWeekday: true),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
                               Text(
@@ -239,6 +244,7 @@ class _PodcastHomeCard extends StatelessWidget {
                                 ),
                               ),
                             ],
+                          ),
                           ),
                           Container(
                             decoration: BoxDecoration(

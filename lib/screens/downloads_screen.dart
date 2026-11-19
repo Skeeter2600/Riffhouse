@@ -47,185 +47,207 @@ class DownloadsScreen extends ConsumerWidget {
         title: const Text('Downloads'),
       ),
       body: cachedAsync.when(
-        loading: () =>
-            const Center(child: CircularProgressIndicator(color: AppColors.primary)),
+        loading: () => const Center(
+            child: CircularProgressIndicator(color: AppColors.primary)),
         error: (e, _) => Center(
             child: Text('Error: $e',
                 style: const TextStyle(color: AppColors.textMuted))),
         data: (tracks) {
-          final totalBytes =
-              tracks.fold<int>(0, (sum, t) => sum + t.sizeBytes);
+          final totalBytes = tracks.fold<int>(0, (sum, t) => sum + t.sizeBytes);
           final playableTracks = _resolveDownloadedTracks(tracks, allTracks);
 
-          return Column(
-            children: [
-              // Header
-              Container(
-                margin: const EdgeInsets.all(16),
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      AppColors.primary.withValues(alpha: 0.2),
-                      AppColors.card,
-                    ],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                      color: AppColors.glassBorder, width: 0.5),
-                ),
+          return CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(
                 child: Column(
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.storage_rounded,
-                            color: AppColors.primary, size: 28),
-                        const SizedBox(width: 16),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              formatBytes(totalBytes),
-                              style: const TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.bold),
-                            ),
-                            Text(
-                              '${tracks.length} tracks downloaded',
-                              style: const TextStyle(
-                                  color: AppColors.textSecondary, fontSize: 13),
+                    // Header
+                    Container(
+                      margin: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            AppColors.primary.withValues(alpha: 0.2),
+                            AppColors.card,
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                            color: AppColors.glassBorder, width: 0.5),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.storage_rounded,
+                                  color: AppColors.primary, size: 28),
+                              const SizedBox(width: 16),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    formatBytes(totalBytes),
+                                    style: const TextStyle(
+                                        color: AppColors.textPrimary,
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.bold),
+                                  ),
+                                  Text(
+                                    '${tracks.length} tracks downloaded',
+                                    style: const TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 13),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          if (tracks.isNotEmpty) ...[
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: ElevatedButton.icon(
+                                    onPressed: () {
+                                      ref
+                                          .read(queueNotifierProvider.notifier)
+                                          .playQueue(
+                                            playableTracks,
+                                            0,
+                                            fromType: 'downloads',
+                                            fromId: 'downloads',
+                                            fromTitle: 'Downloads',
+                                          );
+                                      context.push('/player');
+                                    },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppColors.primary,
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.play_arrow_rounded,
+                                        size: 20),
+                                    label: const Text('Play All'),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: () {
+                                      ref
+                                          .read(queueNotifierProvider.notifier)
+                                          .playQueue(
+                                            playableTracks,
+                                            0,
+                                            fromType: 'downloads',
+                                            fromId: 'downloads',
+                                            fromTitle: 'Downloads',
+                                            shuffle: true,
+                                          );
+                                      context.push('/player');
+                                    },
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppColors.textPrimary,
+                                      side: const BorderSide(
+                                          color: AppColors.glassBorder),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.shuffle_rounded,
+                                        size: 18),
+                                    label: const Text('Shuffle'),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
-                        ),
-                      ],
-                    ),
-                    if (tracks.isNotEmpty) ...[
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                ref.read(queueNotifierProvider.notifier).playQueue(
-                                      playableTracks,
-                                      0,
-                                      fromType: 'downloads',
-                                      fromId: 'downloads',
-                                      fromTitle: 'Downloads',
-                                    );
-                                context.push('/player');
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                              label: const Text('Play All'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                ref.read(queueNotifierProvider.notifier).playQueue(
-                                      playableTracks,
-                                      0,
-                                      fromType: 'downloads',
-                                      fromId: 'downloads',
-                                      fromTitle: 'Downloads',
-                                      shuffle: true,
-                                    );
-                                context.push('/player');
-                              },
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.textPrimary,
-                                side: const BorderSide(color: AppColors.glassBorder),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              icon: const Icon(Icons.shuffle_rounded, size: 18),
-                              label: const Text('Shuffle'),
-                            ),
-                          ),
                         ],
                       ),
-                    ],
+                    ),
+
+                    const _DownloadActivity(),
                   ],
                 ),
               ),
 
-              const _DownloadActivity(),
-
               // List
-              Expanded(
-                child: tracks.isEmpty
-                    ? _emptyState(context)
-                    : ListView.separated(
-                        itemCount: tracks.length,
-                        separatorBuilder: (_, __) => const Divider(
-                            color: AppColors.surfaceVariant, height: 1),
-                        itemBuilder: (ctx, i) => _CachedTrackTile(
-                          track: tracks[i],
-                          resolvedTrack: playableTracks[i],
-                          allPlayable: playableTracks,
-                          index: i,
-                        ),
-                      ),
-              ),
+              if (tracks.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 48),
+                    child: _emptyState(context),
+                  ),
+                )
+              else
+                SliverList.separated(
+                  itemCount: tracks.length,
+                  separatorBuilder: (_, __) =>
+                      const Divider(color: AppColors.surfaceVariant, height: 1),
+                  itemBuilder: (ctx, i) => _CachedTrackTile(
+                    track: tracks[i],
+                    resolvedTrack: playableTracks[i],
+                    allPlayable: playableTracks,
+                    index: i,
+                  ),
+                ),
 
               // Cache Management buttons
               if (tracks.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Column(
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final count = await ref.read(downloadProvider.notifier).pruneUnpinnedTracks();
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(count > 0
-                                    ? 'Cleaned up $count temporary tracks'
-                                    : 'No extra tracks to clean. Downloaded playlists intact.'),
-                                backgroundColor: AppColors.primary,
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.cleaning_services_rounded,
-                            color: AppColors.primary),
-                        label: const Text('Prune Temporary Songs',
-                            style: TextStyle(color: AppColors.primary)),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                          side: const BorderSide(color: AppColors.primary),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Column(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final count = await ref
+                                .read(downloadProvider.notifier)
+                                .pruneUnpinnedTracks();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(count > 0
+                                      ? 'Cleaned up $count temporary tracks'
+                                      : 'No extra tracks to clean. Downloaded playlists intact.'),
+                                  backgroundColor: AppColors.primary,
+                                ),
+                              );
+                            }
+                          },
+                          icon: const Icon(Icons.cleaning_services_rounded,
+                              color: AppColors.primary),
+                          label: const Text('Prune Temporary Songs',
+                              style: TextStyle(color: AppColors.primary)),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                            side: const BorderSide(color: AppColors.primary),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: () => _confirmClearAll(context, ref),
-                        icon: const Icon(Icons.delete_outline,
-                            color: Colors.redAccent),
-                        label: const Text('Clear All Downloads',
-                            style: TextStyle(color: Colors.redAccent)),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                          side: const BorderSide(color: Colors.redAccent),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
+                        const SizedBox(height: 8),
+                        OutlinedButton.icon(
+                          onPressed: () => _confirmClearAll(context, ref),
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.redAccent),
+                          label: const Text('Clear All Downloads',
+                              style: TextStyle(color: Colors.redAccent)),
+                          style: OutlinedButton.styleFrom(
+                            minimumSize: const Size.fromHeight(44),
+                            side: const BorderSide(color: Colors.redAccent),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
             ],
@@ -324,9 +346,8 @@ class _DownloadActivity extends ConsumerWidget {
                   ? 'Downloading $pending ${pending == 1 ? 'track' : 'tracks'}'
                   : message!,
               style: TextStyle(
-                color: pending > 0
-                    ? AppColors.textPrimary
-                    : Colors.orangeAccent,
+                color:
+                    pending > 0 ? AppColors.textPrimary : Colors.orangeAccent,
                 fontSize: 13,
               ),
             ),
@@ -371,11 +392,11 @@ class _CachedTrackTile extends ConsumerWidget {
 
     final isKnownTrack = resolvedTrack.name != 'Downloaded Track';
     final title = isKnownTrack ? resolvedTrack.name : track.jellyfinId;
-    final artists = isKnownTrack ? resolvedTrack.artists.join(', ') : 'Downloaded file';
+    final artists =
+        isKnownTrack ? resolvedTrack.artists.join(', ') : 'Downloaded file';
 
     return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
@@ -387,9 +408,15 @@ class _CachedTrackTile extends ConsumerWidget {
                   cacheManager: AppImageCache.manager,
                   cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.music_note_rounded, size: 24, color: AppColors.primary),
+                  errorWidget: (_, __, ___) => const ArtPlaceholder(
+                      icon: Icons.music_note_rounded,
+                      size: 24,
+                      color: AppColors.primary),
                 )
-              : const ArtPlaceholder(icon: Icons.music_note_rounded, size: 24, color: AppColors.primary),
+              : const ArtPlaceholder(
+                  icon: Icons.music_note_rounded,
+                  size: 24,
+                  color: AppColors.primary),
         ),
       ),
       title: Text(

@@ -523,8 +523,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (_, i) => _shimmerCard(),
                   childCount: 6,
                 ),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridColumns(context),
                   childAspectRatio: 0.75,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
@@ -545,8 +545,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (_, i) => AlbumCard(album: albums[i]),
                   childCount: albums.take(20).length,
                 ),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridColumns(context),
                   childAspectRatio: 0.75,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
