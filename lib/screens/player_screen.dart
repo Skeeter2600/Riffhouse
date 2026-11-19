@@ -17,6 +17,7 @@ import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/offline_badge.dart';
+import '../widgets/player_download_button.dart';
 import '../utils/formatters.dart';
 import '../services/favorites_store.dart';
 
@@ -410,11 +411,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    IconButton(
-                      icon: const Icon(Icons.download_outlined,
-                          color: AppColors.textSecondary),
-                      onPressed: () {},
-                    ),
+                    PlayerDownloadButton(track: track),
                     const SizedBox(width: 24),
                     IconButton(
                       icon: const Icon(Icons.playlist_add_rounded,
