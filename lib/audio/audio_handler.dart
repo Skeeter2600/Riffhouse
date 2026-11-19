@@ -684,7 +684,14 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     final real = index >= 0 && index < _publishedQueueIndexes.length
         ? _publishedQueueIndexes[index]
         : index;
-    await _player.seek(Duration.zero, index: real);
+    await skipToRealQueueIndex(real);
+  }
+
+  /// Jumps to an index of the real queue (the in-app queue sheet uses real
+  /// indexes; only media-session entry points use published ones).
+  Future<void> skipToRealQueueIndex(int index) async {
+    await _cancelCrossfade();
+    await _player.seek(Duration.zero, index: index);
     await _player.play();
   }
 
@@ -719,7 +726,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String parentMediaId, [
     Map<String, dynamic>? options,
   ]) async {
-    await _offlineReady;
+    await _awaitOfflineReady();
+    if (parentMediaId == kRootHome ||
+        parentMediaId == kRootSmartMixes ||
+        parentMediaId == AudioService.browsableRootId) {
+      _resolveOfflineMixes();
+    }
     // Record last browsed container
     if (parentMediaId.startsWith(kPrefixPlaylist) ||
         parentMediaId.startsWith(kPrefixAlbum) ||
@@ -775,7 +787,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
-    await _offlineReady;
+    await _awaitOfflineReady();
     return _autoHandler.searchLocal(query);
   }
 
@@ -2052,6 +2064,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// Connectivity or downloads changed: refresh the snapshot, then re-publish
   /// the queue and tell Android Auto to re-read every node it has opened.
   Future<void> _onPlayabilityChanged() async {
+    // Mixes resolved under the old connectivity are wrong now.
+    _autoHandler.clearSmartMixes();
+    _mixEpoch++;
     await _refreshOfflineSnapshot();
     if (_queue.isNotEmpty) {
       _publishQueue();
@@ -2059,6 +2074,43 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
     for (final id in _childrenSubjects.keys.toList()) {
       _notifyChildrenChanged(id);
+    }
+    _resolveOfflineMixes();
+  }
+
+  int _mixEpoch = 0;
+  int _mixesResolvedEpoch = -1;
+
+  /// Offline, resolves every smart mix (once per connectivity state) so the
+  /// car lists only mixes that have something to play.
+  void _resolveOfflineMixes() {
+    if (!Playability.instance.offline || _mixesResolvedEpoch == _mixEpoch) {
+      return;
+    }
+    _mixesResolvedEpoch = _mixEpoch;
+    final epoch = _mixEpoch;
+    unawaited(() async {
+      for (final id in kSmartMixes.keys) {
+        try {
+          final tracks = await _resolveSmartMix(id);
+          if (epoch != _mixEpoch) return;
+          _autoHandler.updateContainer(id, tracks);
+        } catch (_) {
+          if (epoch != _mixEpoch) return;
+          _autoHandler.updateContainer(id, const []);
+        }
+        _notifyChildrenChanged(kRootHome);
+        _notifyChildrenChanged(kRootSmartMixes);
+        _notifyChildrenChanged(id);
+      }
+    }());
+  }
+
+  Future<void> _awaitOfflineReady() async {
+    try {
+      await _offlineReady.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      // Serve whatever snapshot exists.
     }
   }
 

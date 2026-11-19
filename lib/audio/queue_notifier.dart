@@ -127,7 +127,7 @@ class QueueNotifier extends StateNotifier<QueueState> {
   QueueNotifier(this._handler)
       : super(QueueState(
           tracks: _handler.currentQueue,
-          currentIndex: _handler.playbackState.value.queueIndex ?? 0,
+          currentIndex: _handler.currentIndex,
           isPlaying: _handler.playbackState.value.playing,
           position: _handler.playbackState.value.position,
           shuffleMode: _handler.playbackState.value.shuffleMode,
@@ -168,7 +168,7 @@ class QueueNotifier extends StateNotifier<QueueState> {
           isPlaying: ps.playing,
           isLoading: isLoading,
           position: ps.position,
-          currentIndex: ps.queueIndex ?? state.currentIndex,
+          currentIndex: _handler.currentIndex,
           shuffleMode: ps.shuffleMode,
           repeatMode: ps.repeatMode,
         );
@@ -273,7 +273,7 @@ class QueueNotifier extends StateNotifier<QueueState> {
   Future<void> skipEpisode() =>
       _handler.customAction(JellyfinAudioHandler.actionSkipEpisode);
   Future<void> seek(Duration position) => _handler.seek(position);
-  Future<void> skipToQueueItem(int index) => _handler.skipToQueueItem(index);
+  Future<void> skipToQueueItem(int index) => _handler.skipToRealQueueIndex(index);
 
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) =>
       _handler.setRepeatMode(repeatMode);

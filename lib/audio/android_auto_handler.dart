@@ -175,6 +175,10 @@ class AndroidAutoHandler {
     return tracks.where(_canPlay).toList();
   }
 
+  /// Drops the cached smart mixes: what they hold depends on connectivity.
+  void clearSmartMixes() =>
+      _tracksByContainer.removeWhere((k, _) => k.startsWith('smart_mix_'));
+
   /// Downloaded tracks by an offline artist id (or name), for "Play All".
   List<JellyfinTrack> offlineArtistTracks(String artistIdOrName) =>
       tracksForArtist(artistIdOrName, _downloaded).where(_canPlay).toList();
@@ -555,13 +559,12 @@ class AndroidAutoHandler {
       );
     }
 
-    // Offline, a mix is listed only when it has something to play: its
-    // resolved (already filtered) tracks, or, before it is resolved, any
-    // downloaded music at all.
+    // Offline, a mix is listed only once it has resolved with at least one
+    // playable track (the audio handler resolves them eagerly).
     bool listed(String id) {
       if (!_offline) return true;
       final loaded = _tracksByContainer[id];
-      return loaded != null ? loaded.any(_canPlay) : _downloaded.isNotEmpty;
+      return loaded != null && loaded.any(_canPlay);
     }
 
     return [

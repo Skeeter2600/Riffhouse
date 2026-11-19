@@ -126,4 +126,27 @@ void main() {
     final after = h.getChildren('album_A', null).map((i) => i.id);
     expect(after, ['a1']);
   });
+
+  test('offline: a mix is listed only once it resolved with a playable track',
+      () {
+    final h = build();
+    snapshot(h);
+    List<String> mixes() => h
+        .getChildren(kRootSmartMixes, null)
+        .map((i) => i.id)
+        .toList();
+    expect(mixes(), isEmpty); // unresolved
+    h.updateContainer(kSmartMixDaily, [a1]);
+    h.updateContainer(kSmartMixHeavy, const []); // resolved empty
+    expect(mixes(), [kSmartMixDaily]);
+  });
+
+  test('clearSmartMixes drops cached mixes but keeps other containers', () {
+    final h = build();
+    snapshot(h);
+    h.updateContainer(kSmartMixDaily, [a1]);
+    h.clearSmartMixes();
+    expect(h.hasContainer(kSmartMixDaily), isFalse);
+    expect(h.hasContainer('album_A'), isTrue);
+  });
 }
