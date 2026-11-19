@@ -390,70 +390,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
                 // Controls
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      // Shuffle
-                      IconButton(
-                        icon: Icon(
-                          Icons.shuffle_rounded,
-                          color: queueState.shuffleMode == AudioServiceShuffleMode.all
-                              ? AppColors.primary
-                              : AppColors.textSecondary,
-                          size: 22,
-                        ),
-                        onPressed: () {
-                          final isShuffled = queueState.shuffleMode == AudioServiceShuffleMode.all;
-                          queueNotifier.setShuffleMode(isShuffled
-                              ? AudioServiceShuffleMode.none
-                              : AudioServiceShuffleMode.all);
-                        },
-                      ),
-                      // Previous
-                      _ControlIconButton(
-                        icon: (queueState.currentTrack?.id.startsWith('podcast_') ?? false)
-                            ? Icons.fast_rewind_rounded
-                            : Icons.skip_previous_rounded,
-                        size: 36,
-                        onPressed: queueNotifier.skipToPrevious,
-                      ),
-                      // Play / Pause
-                      _PlayPauseButton(
-                        isPlaying: queueState.isPlaying,
-                        isLoading: queueState.isLoading,
-                        onPressed: () => queueState.isPlaying
-                            ? queueNotifier.pause()
-                            : queueNotifier.play(),
-                      ),
-                      // Next
-                      _ControlIconButton(
-                        icon: (queueState.currentTrack?.id.startsWith('podcast_') ?? false)
-                            ? Icons.fast_forward_rounded
-                            : Icons.skip_next_rounded,
-                        size: 36,
-                        onPressed: queueNotifier.skipToNext,
-                      ),
-                      // Repeat
-                      IconButton(
-                        icon: Icon(
-                          queueState.repeatMode == AudioServiceRepeatMode.one
-                              ? Icons.repeat_one_rounded
-                              : Icons.repeat_rounded,
-                          color: queueState.repeatMode != AudioServiceRepeatMode.none
-                              ? AppColors.primary
-                              : AppColors.textSecondary,
-                          size: 22,
-                        ),
-                        onPressed: () {
-                          final nextMode = queueState.repeatMode == AudioServiceRepeatMode.none
-                              ? AudioServiceRepeatMode.all
-                              : queueState.repeatMode == AudioServiceRepeatMode.all
-                                  ? AudioServiceRepeatMode.one
-                                  : AudioServiceRepeatMode.none;
-                          queueNotifier.setRepeatMode(nextMode);
-                        },
-                      ),
-                    ],
+                  child: PlayerControlsRow(
+                    queueState: queueState,
+                    queueNotifier: queueNotifier,
                   ),
                 ),
 
@@ -583,6 +522,108 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
 // ---------------------------------------------------------------------------
 // Control widgets
 // ---------------------------------------------------------------------------
+
+/// Transport controls. Music: shuffle, prev, play/pause, next, repeat.
+/// Podcast: back 15, play/pause, forward 15, skip episode.
+class PlayerControlsRow extends StatelessWidget {
+  final QueueState queueState;
+  final QueueNotifier queueNotifier;
+
+  const PlayerControlsRow({
+    super.key,
+    required this.queueState,
+    required this.queueNotifier,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isPodcast = queueState.currentTrack?.id.startsWith('podcast_') ?? false;
+    final playPause = _PlayPauseButton(
+      isPlaying: queueState.isPlaying,
+      isLoading: queueState.isLoading,
+      onPressed: () =>
+          queueState.isPlaying ? queueNotifier.pause() : queueNotifier.play(),
+    );
+
+    if (isPodcast) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _ControlIconButton(
+            icon: Icons.replay_10_rounded,
+            size: 36,
+            onPressed: queueNotifier.skipToPrevious,
+          ),
+          playPause,
+          _ControlIconButton(
+            icon: Icons.forward_10_rounded,
+            size: 36,
+            onPressed: queueNotifier.skipToNext,
+          ),
+          IconButton(
+            key: const Key('player-skip-episode'),
+            tooltip: 'Skip episode',
+            icon: const Icon(Icons.skip_next_rounded,
+                color: AppColors.textSecondary, size: 36),
+            onPressed: queueNotifier.skipEpisode,
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      children: [
+        IconButton(
+          icon: Icon(
+            Icons.shuffle_rounded,
+            color: queueState.shuffleMode == AudioServiceShuffleMode.all
+                ? AppColors.primary
+                : AppColors.textSecondary,
+            size: 22,
+          ),
+          onPressed: () {
+            final isShuffled =
+                queueState.shuffleMode == AudioServiceShuffleMode.all;
+            queueNotifier.setShuffleMode(isShuffled
+                ? AudioServiceShuffleMode.none
+                : AudioServiceShuffleMode.all);
+          },
+        ),
+        _ControlIconButton(
+          icon: Icons.skip_previous_rounded,
+          size: 36,
+          onPressed: queueNotifier.skipToPrevious,
+        ),
+        playPause,
+        _ControlIconButton(
+          icon: Icons.skip_next_rounded,
+          size: 36,
+          onPressed: queueNotifier.skipToNext,
+        ),
+        IconButton(
+          icon: Icon(
+            queueState.repeatMode == AudioServiceRepeatMode.one
+                ? Icons.repeat_one_rounded
+                : Icons.repeat_rounded,
+            color: queueState.repeatMode != AudioServiceRepeatMode.none
+                ? AppColors.primary
+                : AppColors.textSecondary,
+            size: 22,
+          ),
+          onPressed: () {
+            final nextMode = queueState.repeatMode == AudioServiceRepeatMode.none
+                ? AudioServiceRepeatMode.all
+                : queueState.repeatMode == AudioServiceRepeatMode.all
+                    ? AudioServiceRepeatMode.one
+                    : AudioServiceRepeatMode.none;
+            queueNotifier.setRepeatMode(nextMode);
+          },
+        ),
+      ],
+    );
+  }
+}
 
 class _ControlIconButton extends StatelessWidget {
   final IconData icon;

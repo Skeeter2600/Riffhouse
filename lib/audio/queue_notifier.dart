@@ -270,6 +270,8 @@ class QueueNotifier extends StateNotifier<QueueState> {
   Future<void> stop() => _handler.stop();
   Future<void> skipToNext() => _handler.skipToNext();
   Future<void> skipToPrevious() => _handler.skipToPrevious();
+  Future<void> skipEpisode() =>
+      _handler.customAction(JellyfinAudioHandler.actionSkipEpisode);
   Future<void> seek(Duration position) => _handler.seek(position);
   Future<void> skipToQueueItem(int index) => _handler.skipToQueueItem(index);
 
