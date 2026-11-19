@@ -53,7 +53,7 @@ class PlayerDownloadButton extends ConsumerWidget {
       );
     }
     if (t.id.startsWith(_podcastPrefix)) {
-      return EpisodeDownloadButton(episode: episodeFor(t));
+      return EpisodeDownloadButton(episode: episodeFor(t), confirmRemove: true);
     }
 
     ref.watch(downloadRegistryRevisionProvider);
@@ -92,6 +92,7 @@ class PlayerDownloadButton extends ConsumerWidget {
         tooltip: 'Remove download',
         icon: const Icon(Icons.download_done_rounded, color: _downloadedColor),
         onPressed: () async {
+          if (!await confirmRemoveDownload(context)) return;
           await notifier.removeDownloadedTrack(t.id);
           messenger.showSnackBar(
             SnackBar(content: Text('Removed "${t.name}" from downloads')),

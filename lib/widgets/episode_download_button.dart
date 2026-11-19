@@ -9,12 +9,40 @@ import '../theme/app_theme.dart';
 
 const _downloadedColor = Color(0xFF10B981);
 
+/// Asks before a download is removed. True when the user chose Remove.
+Future<bool> confirmRemoveDownload(BuildContext context) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Remove download?'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('Cancel'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Remove'),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
+}
+
 /// Download control for a podcast episode, in the style of the album download
 /// button: idle, progress (tap to cancel), downloaded (tap to remove).
 class EpisodeDownloadButton extends ConsumerWidget {
   final PodcastEpisode episode;
 
-  const EpisodeDownloadButton({super.key, required this.episode});
+  /// Ask for confirmation before removing a finished download.
+  final bool confirmRemove;
+
+  const EpisodeDownloadButton({
+    super.key,
+    required this.episode,
+    this.confirmRemove = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -67,7 +95,10 @@ class EpisodeDownloadButton extends ConsumerWidget {
         tooltip: 'Remove download',
         icon: const Icon(Icons.download_done_rounded,
             color: _downloadedColor, size: 20),
-        onPressed: () => notifier.delete(guid),
+        onPressed: () async {
+          if (confirmRemove && !await confirmRemoveDownload(context)) return;
+          await notifier.delete(guid);
+        },
       );
     }
 
