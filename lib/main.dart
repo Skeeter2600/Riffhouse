@@ -84,12 +84,10 @@ Future<void> main() async {
     internetChanges: connectivity.onConnectivityChanged.map(hasInternet),
   );
   ConnectivityMonitor.instance = monitor;
-  try {
-    await monitor.start().timeout(const Duration(seconds: 3));
-  } on TimeoutException {
-    // Start-up (including Android Auto) must not wait on a dead server: the
-    // first probe finishes in the background and sets the state then.
-  }
+  // Waits at most ConnectivityMonitor.startupProbeBound (3 s); a server that
+  // has not answered by then starts offline, so the first screen and Android
+  // Auto are already filtered, and comes back on its first success.
+  await monitor.start();
 
   Playability.instance = buildPlayability(
     serverReachable: () =>

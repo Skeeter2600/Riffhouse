@@ -11,6 +11,11 @@ class ConnectivityMonitor {
   /// The monitor created by `main()`; null before it exists (and in tests).
   static ConnectivityMonitor? instance;
 
+  /// The longest [start] waits for its first answers. A server that has not
+  /// answered by then counts as unreachable until a probe succeeds, so the
+  /// first screen (and Android Auto) is already filtered to downloads.
+  static const startupProbeBound = Duration(seconds: 3);
+
   final Future<bool> Function() _probeServer;
   final Future<bool> Function() _checkInternet;
   final Stream<bool> _internetChanges;
@@ -38,20 +43,39 @@ class ConnectivityMonitor {
         _internetChanges = internetChanges;
 
   /// Probes once (setting the state directly from that single result), then
-  /// starts the periodic probes and listens for internet changes.
+  /// starts the periodic probes and listens for internet changes. Waits at
+  /// most [startupProbeBound]: a probe still running then counts as
+  /// unreachable, and its late success brings the server back.
   Future<void> start() async {
-    try {
-      internetAvailable.value = await _checkInternet();
-    } catch (_) {
-      // Keep the optimistic default.
-    }
+    bool? internetResult;
+    bool? probeResult;
+    final internet = _checkInternet().then<void>(
+        (v) => internetResult = v,
+        onError: (_) {}); // keep the optimistic default
+    final probe = _safeProbe().then((v) => probeResult = v);
     _probing = true;
-    try {
-      final ok = await _safeProbe();
-      if (_disposed) return;
-      serverReachable.value = ok;
-    } finally {
-      _probing = false;
+    await Future.wait([internet, probe])
+        .timeout(startupProbeBound, onTimeout: () => const []);
+    _probing = false;
+    if (_disposed) return;
+
+    final available = internetResult;
+    if (available != null) {
+      internetAvailable.value = available;
+    } else {
+      unawaited(internet.then((_) {
+        final late = internetResult;
+        if (late != null && !_disposed) internetAvailable.value = late;
+      }));
+    }
+
+    final ok = probeResult;
+    serverReachable.value = ok ?? false;
+    if (ok == null) {
+      // Still running: one success brings the server back.
+      unawaited(probe.then((value) {
+        if (value && !_disposed) serverReachable.value = true;
+      }));
     }
     _subscription = _internetChanges.listen((available) {
       internetAvailable.value = available;

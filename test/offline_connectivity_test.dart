@@ -151,6 +151,40 @@ void main() {
       });
     });
 
+    test('a startup probe slower than the bound starts offline; '
+        'its later success comes back online', () {
+      fakeAsync((async) {
+        final answer = Completer<bool>();
+        final m = _monitor(() => answer.future);
+        var started = false;
+        m.start().then((_) => started = true);
+        async.elapse(ConnectivityMonitor.startupProbeBound);
+        expect(started, isTrue);
+        expect(m.serverReachable.value, isFalse);
+
+        answer.complete(true);
+        async.flushMicrotasks();
+        expect(m.serverReachable.value, isTrue);
+        m.dispose();
+      });
+    });
+
+    test('a startup internet check that hangs does not hold start up', () {
+      fakeAsync((async) {
+        final m = ConnectivityMonitor(
+          probeServer: () async => true,
+          checkInternet: () => Completer<bool>().future,
+          internetChanges: const Stream.empty(),
+        );
+        var started = false;
+        m.start().then((_) => started = true);
+        async.elapse(ConnectivityMonitor.startupProbeBound);
+        expect(started, isTrue);
+        expect(m.serverReachable.value, isTrue);
+        m.dispose();
+      });
+    });
+
     test('internet changes update internetAvailable and trigger a probe', () {
       fakeAsync((async) {
         final controller = StreamController<bool>();
