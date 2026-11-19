@@ -64,6 +64,7 @@ class BackupService {
   Future<Map<String, dynamic>> export(SharedPreferences prefs) async {
     final records = await db.getAllPlaybackRecords();
     final playlists = await db.getAllLocalPlaylists();
+    final plays = await db.getAllPlays();
 
     final settings = <String, dynamic>{};
     for (final key in prefs.getKeys().where(_included)) {
@@ -93,6 +94,11 @@ class BackupService {
             'skips': r.skipCount,
             'lastPlayed': r.lastPlayedAt.millisecondsSinceEpoch,
           },
+      ],
+      // Every logged listen as [track id, epoch ms]. Older versions ignore it.
+      'plays': [
+        for (final p in plays)
+          [p.jellyfinId, p.playedAt.millisecondsSinceEpoch],
       ],
       'localPlaylists': [
         for (final p in playlists)
@@ -169,6 +175,20 @@ class BackupService {
         ));
       }
     });
+
+    // Listens merge too: ones already logged are skipped.
+    await db.addPlays([
+      for (final entry in (decoded['plays'] as List? ?? const []))
+        if (entry is List &&
+            entry.length == 2 &&
+            entry[0] is String &&
+            (entry[0] as String).isNotEmpty &&
+            entry[1] is int)
+          (
+            entry[0] as String,
+            DateTime.fromMillisecondsSinceEpoch(entry[1] as int)
+          ),
+    ]);
 
     final playlists = (decoded['localPlaylists'] as List? ?? const [])
         .whereType<Map>()

@@ -24,7 +24,16 @@ class PlaylistService {
 
   static const _dailyMixConfigKey = 'daily_mix_config_v1';
   static const _genreStatsKey = 'genre_playback_stats';
+  /// Where older versions kept play timestamps; imported into the plays log.
   static const _playTimestampsKey = 'track_play_timestamps_v1';
+
+  /// "Lately": Heavy Rotation and the frequently-played picks only count
+  /// listens from this far back, so songs drop out once you stop playing
+  /// them.
+  static const rotationWindow = Duration(days: 21);
+
+  /// Listens within [rotationWindow] that make a track "heavy" in mixes.
+  static const heavyRecentPlays = 2;
 
   PlaylistService(this.db, this.musicService);
 
@@ -52,9 +61,10 @@ class PlaylistService {
   /// Returns up to [count] tracks (default 30).
   ///
   /// Distribution:
-  /// - 25% from **heavy** tracks (playCount >= 5)
-  /// - 25% from **low** tracks (playCount 1–4)
-  /// - 50% from **unplayed** tracks (playCount == 0)
+  /// - 25% from **heavy** tracks (played [heavyRecentPlays]+ times within
+  ///   [rotationWindow])
+  /// - 25% from **low** tracks (played before, but not heavy lately)
+  /// - 50% from **unplayed** tracks (never played)
   Future<List<JellyfinTrack>> getSmartMix({
     List<String>? genreFilter,
     String? artistFilter,
@@ -85,17 +95,18 @@ class PlaylistService {
     final recordMap = <String, PlaybackRecord>{
       for (final r in allRecords) r.jellyfinId: r,
     };
+    final recent = await getRecentPlayCounts();
 
     // Bucket the candidates.
-    final heavy = <JellyfinTrack>[];   // playCount >= 5
-    final low = <JellyfinTrack>[];    // playCount 1–4
-    final unplayed = <JellyfinTrack>[]; // playCount == 0
+    final heavy = <JellyfinTrack>[]; // in rotation lately
+    final low = <JellyfinTrack>[]; // played before, not lately
+    final unplayed = <JellyfinTrack>[]; // never played
 
     for (final track in candidates) {
       final record = recordMap[track.id];
       final playCount = record?.playCount ?? 0;
 
-      if (playCount >= 5) {
+      if ((recent[track.id] ?? 0) >= heavyRecentPlays) {
         heavy.add(track);
       } else if (playCount >= 1) {
         low.add(track);
@@ -137,7 +148,10 @@ class PlaylistService {
     return result;
   }
 
-  /// Generates a Heavy Rotation mix (most played tracks first, shuffled for variety).
+  /// Generates a Heavy Rotation mix: the tracks you have played most within
+  /// [rotationWindow], shuffled for variety. It can hold fewer than [count]
+  /// tracks: it is not padded with songs you have not played lately, unless
+  /// nothing was played lately at all.
   Future<List<JellyfinTrack>> getHeavyRotation({
     int count = 30,
     required List<JellyfinTrack> libraryTracks,
@@ -146,24 +160,30 @@ class PlaylistService {
     final recordMap = <String, PlaybackRecord>{
       for (final r in allRecords) r.jellyfinId: r,
     };
+    final recent = await getRecentPlayCounts();
+    int allTime(JellyfinTrack t) => recordMap[t.id]?.playCount ?? 0;
 
-    // Sort tracks by playCount descending
-    final playedTracks = libraryTracks.where((t) {
-      final rec = recordMap[t.id];
-      return rec != null && rec.playCount > 0;
-    }).toList();
+    // Only what you have played within the rotation window, most listens
+    // first (all-time plays break ties). Songs you stop playing fall out.
+    final playedLately =
+        libraryTracks.where((t) => (recent[t.id] ?? 0) > 0).toList()
+          ..sort((a, b) {
+            final byRecent = recent[b.id]!.compareTo(recent[a.id]!);
+            return byRecent != 0 ? byRecent : allTime(b).compareTo(allTime(a));
+          });
 
-    playedTracks.sort((a, b) {
-      final countA = recordMap[a.id]?.playCount ?? 0;
-      final countB = recordMap[b.id]?.playCount ?? 0;
-      return countB.compareTo(countA); // Descending
-    });
+    final result = playedLately.take(count).toList();
 
-    // Take top tracks
-    final result = playedTracks.take(count).toList();
+    // Nothing played lately (say, a fresh install): all-time favourites
+    // rather than an empty mix.
+    if (result.isEmpty) {
+      result.addAll((libraryTracks.where((t) => allTime(t) > 0).toList()
+            ..sort((a, b) => allTime(b).compareTo(allTime(a))))
+          .take(count));
+    }
 
-    // If we don't have enough played tracks, pad with random tracks
-    if (result.length < count) {
+    // Still nothing at all: random tracks, as before.
+    if (result.isEmpty) {
       final rng = Random();
       final remaining = libraryTracks
           .where((t) => !result.contains(t))
@@ -785,22 +805,9 @@ class PlaylistService {
     // Let the server know too (queued and sent later if it is unreachable).
     unawaited(PlayReporter.report(musicService, jellyfinId, DateTime.now()));
 
-    // Record timestamp for time-windowed frequency tracking
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final historyStr = prefs.getString(_playTimestampsKey);
-      final Map<String, dynamic> history = historyStr != null ? jsonDecode(historyStr) : {};
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final List<dynamic> list = history[jellyfinId] != null ? List.from(history[jellyfinId] as List) : [];
-      list.add(nowMs);
-
-      // Keep plays from the last 90 days to avoid unbounded growth
-      final cutoff90Days = DateTime.now().subtract(const Duration(days: 90)).millisecondsSinceEpoch;
-      history[jellyfinId] = list.where((t) => (t as int) >= cutoff90Days).toList();
-      await prefs.setString(_playTimestampsKey, jsonEncode(history));
-    } catch (_) {
-      // Ignore error
-    }
+    // Log the listen itself, so "lately" can be worked out from real dates.
+    await importLegacyPlayTimestamps();
+    await db.addPlay(jellyfinId, DateTime.now());
 
     try {
       final local = await db.getLocalTrack(jellyfinId);
@@ -818,41 +825,39 @@ class PlaylistService {
     }
   }
 
-  /// Returns map of track jellyfinId -> listen count in the given time window (default: last 3 weeks / 21 days).
-  Future<Map<String, int>> getRecentPlayCounts({Duration window = const Duration(days: 21)}) async {
-    final cutoff = DateTime.now().subtract(window).millisecondsSinceEpoch;
-    final Map<String, int> result = {};
+  /// Listens per track in the last [window] (default [rotationWindow]),
+  /// from the plays log.
+  Future<Map<String, int>> getRecentPlayCounts(
+      {Duration window = rotationWindow}) async {
+    await importLegacyPlayTimestamps();
+    return db.playCountsSince(DateTime.now().subtract(window));
+  }
+
+  Future<void>? _legacyImport;
+
+  /// Copies the play timestamps older versions kept in settings into the
+  /// plays log. The settings copy is left alone (nothing writes to it any
+  /// more) so no history is ever deleted. Safe to repeat: listens already
+  /// logged are skipped, so a restored old backup is merged too.
+  Future<void> importLegacyPlayTimestamps() =>
+      _legacyImport ??= _importLegacyPlayTimestamps();
+
+  Future<void> _importLegacyPlayTimestamps() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final historyStr = prefs.getString(_playTimestampsKey);
-      if (historyStr != null && historyStr.isNotEmpty) {
-        final Map<String, dynamic> history = jsonDecode(historyStr);
-        for (final entry in history.entries) {
-          final list = entry.value as List?;
-          if (list != null) {
-            final count = list.where((t) => (t as int) >= cutoff).length;
-            if (count > 0) {
-              result[entry.key] = count;
-            }
-          }
-        }
-      }
+      final raw = prefs.getString(_playTimestampsKey);
+      if (raw == null || raw.isEmpty) return;
+      final history = jsonDecode(raw) as Map<String, dynamic>;
+      await db.addPlays([
+        for (final MapEntry(:key, :value) in history.entries)
+          if (value is List)
+            for (final ms in value.whereType<int>())
+              (key, DateTime.fromMillisecondsSinceEpoch(ms)),
+      ]);
     } catch (_) {
-      // Ignore error
+      // Left in place; the next start tries again.
+      _legacyImport = null;
     }
-
-    // Also include database records where lastPlayedAt is within the 3-week window if not in history
-    try {
-      final records = await db.getAllPlaybackRecords();
-      final cutoffDate = DateTime.now().subtract(window);
-      for (final r in records) {
-        if (!result.containsKey(r.jellyfinId) && r.playCount > 0 && r.lastPlayedAt.isAfter(cutoffDate)) {
-          result[r.jellyfinId] = r.playCount;
-        }
-      }
-    } catch (_) {}
-
-    return result;
   }
 
   /// Selects frequently played tracks from the last 3 weeks.
@@ -863,7 +868,7 @@ class PlaylistService {
     required List<JellyfinTrack> libraryTracks,
     required int count,
   }) async {
-    final recentCounts = await getRecentPlayCounts(window: const Duration(days: 21));
+    final recentCounts = await getRecentPlayCounts();
     final rng = Random();
 
     // Only include tracks with plays in the last 3 weeks

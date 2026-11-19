@@ -239,7 +239,12 @@ void main() {
         .customSelect('PRAGMA user_version')
         .map((r) => r.data.values.first)
         .getSingle();
-    expect(version, 5);
+    expect(version, 6);
+
+    // And the plays log.
+    expect(await old.getAllPlays(), isEmpty);
+    await old.addPlay('t1', DateTime(2026, 11, 1));
+    expect(await old.getAllPlays(), hasLength(1));
 
     // So does the podcast download table.
     expect(await old.getAllDownloadedEpisodes(), isEmpty);

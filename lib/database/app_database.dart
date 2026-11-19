@@ -97,6 +97,22 @@ class DownloadedEpisodes extends Table {
   DateTimeColumn get downloadedAt => dateTime()();
 }
 
+/// One row per listen, kept for good. The basis for "what am I playing
+/// lately" (Heavy Rotation, frequently played); [PlaybackRecords] keeps the
+/// all-time totals.
+class Plays extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get jellyfinId => text()();
+  DateTimeColumn get playedAt => dateTime()();
+
+  // The same listen imported twice (old timestamp list, a restored backup)
+  // is stored once.
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {jellyfinId, playedAt},
+      ];
+}
+
 // ─── Database ─────────────────────────────────────────────────────────────────
 
 @DriftDatabase(tables: [
@@ -107,6 +123,7 @@ class DownloadedEpisodes extends Table {
   LocalTracks,
   PendingChanges,
   DownloadedEpisodes,
+  Plays,
 ])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
@@ -114,7 +131,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -136,6 +153,10 @@ class AppDatabase extends _$AppDatabase {
           if (from < 5) {
             // A new, empty table; nothing existing is touched.
             await m.createTable(downloadedEpisodes);
+          }
+          if (from < 6) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(plays);
           }
         },
       );
@@ -215,6 +236,36 @@ class AppDatabase extends _$AppDatabase {
         lastPlayedAt: Value(DateTime.now()),
       ));
     }
+  }
+
+  // ── Plays ─────────────────────────────────────────────────────────────────
+
+  /// Logs listens; ones already logged (same track, same second) are skipped.
+  Future<void> addPlays(Iterable<(String, DateTime)> entries) =>
+      batch((b) => b.insertAll(
+            plays,
+            [
+              for (final (id, at) in entries)
+                PlaysCompanion.insert(jellyfinId: id, playedAt: at),
+            ],
+            mode: InsertMode.insertOrIgnore,
+          ));
+
+  Future<void> addPlay(String jellyfinId, DateTime playedAt) =>
+      addPlays([(jellyfinId, playedAt)]);
+
+  Future<List<Play>> getAllPlays() =>
+      (select(plays)..orderBy([(t) => OrderingTerm.asc(t.playedAt)])).get();
+
+  /// Listens per track since [since].
+  Future<Map<String, int>> playCountsSince(DateTime since) async {
+    final n = plays.id.count();
+    final rows = await (selectOnly(plays)
+          ..addColumns([plays.jellyfinId, n])
+          ..where(plays.playedAt.isBiggerOrEqualValue(since))
+          ..groupBy([plays.jellyfinId]))
+        .get();
+    return {for (final r in rows) r.read(plays.jellyfinId)!: r.read(n)!};
   }
 
   /// Returns up to [limit] playback records sorted by most-recently-played.

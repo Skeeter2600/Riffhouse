@@ -2777,6 +2777,228 @@ class DownloadedEpisodesCompanion extends UpdateCompanion<DownloadedEpisode> {
   }
 }
 
+class $PlaysTable extends Plays with TableInfo<$PlaysTable, Play> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PlaysTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+      'id', aliasedName, false,
+      hasAutoIncrement: true,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('PRIMARY KEY AUTOINCREMENT'));
+  static const VerificationMeta _jellyfinIdMeta =
+      const VerificationMeta('jellyfinId');
+  @override
+  late final GeneratedColumn<String> jellyfinId = GeneratedColumn<String>(
+      'jellyfin_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _playedAtMeta =
+      const VerificationMeta('playedAt');
+  @override
+  late final GeneratedColumn<DateTime> playedAt = GeneratedColumn<DateTime>(
+      'played_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns => [id, jellyfinId, playedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'plays';
+  @override
+  VerificationContext validateIntegrity(Insertable<Play> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('jellyfin_id')) {
+      context.handle(
+          _jellyfinIdMeta,
+          jellyfinId.isAcceptableOrUnknown(
+              data['jellyfin_id']!, _jellyfinIdMeta));
+    } else if (isInserting) {
+      context.missing(_jellyfinIdMeta);
+    }
+    if (data.containsKey('played_at')) {
+      context.handle(_playedAtMeta,
+          playedAt.isAcceptableOrUnknown(data['played_at']!, _playedAtMeta));
+    } else if (isInserting) {
+      context.missing(_playedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  List<Set<GeneratedColumn>> get uniqueKeys => [
+        {jellyfinId, playedAt},
+      ];
+  @override
+  Play map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Play(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}id'])!,
+      jellyfinId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}jellyfin_id'])!,
+      playedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}played_at'])!,
+    );
+  }
+
+  @override
+  $PlaysTable createAlias(String alias) {
+    return $PlaysTable(attachedDatabase, alias);
+  }
+}
+
+class Play extends DataClass implements Insertable<Play> {
+  final int id;
+  final String jellyfinId;
+  final DateTime playedAt;
+  const Play(
+      {required this.id, required this.jellyfinId, required this.playedAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['jellyfin_id'] = Variable<String>(jellyfinId);
+    map['played_at'] = Variable<DateTime>(playedAt);
+    return map;
+  }
+
+  PlaysCompanion toCompanion(bool nullToAbsent) {
+    return PlaysCompanion(
+      id: Value(id),
+      jellyfinId: Value(jellyfinId),
+      playedAt: Value(playedAt),
+    );
+  }
+
+  factory Play.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Play(
+      id: serializer.fromJson<int>(json['id']),
+      jellyfinId: serializer.fromJson<String>(json['jellyfinId']),
+      playedAt: serializer.fromJson<DateTime>(json['playedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'jellyfinId': serializer.toJson<String>(jellyfinId),
+      'playedAt': serializer.toJson<DateTime>(playedAt),
+    };
+  }
+
+  Play copyWith({int? id, String? jellyfinId, DateTime? playedAt}) => Play(
+        id: id ?? this.id,
+        jellyfinId: jellyfinId ?? this.jellyfinId,
+        playedAt: playedAt ?? this.playedAt,
+      );
+  Play copyWithCompanion(PlaysCompanion data) {
+    return Play(
+      id: data.id.present ? data.id.value : this.id,
+      jellyfinId:
+          data.jellyfinId.present ? data.jellyfinId.value : this.jellyfinId,
+      playedAt: data.playedAt.present ? data.playedAt.value : this.playedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Play(')
+          ..write('id: $id, ')
+          ..write('jellyfinId: $jellyfinId, ')
+          ..write('playedAt: $playedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, jellyfinId, playedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Play &&
+          other.id == this.id &&
+          other.jellyfinId == this.jellyfinId &&
+          other.playedAt == this.playedAt);
+}
+
+class PlaysCompanion extends UpdateCompanion<Play> {
+  final Value<int> id;
+  final Value<String> jellyfinId;
+  final Value<DateTime> playedAt;
+  const PlaysCompanion({
+    this.id = const Value.absent(),
+    this.jellyfinId = const Value.absent(),
+    this.playedAt = const Value.absent(),
+  });
+  PlaysCompanion.insert({
+    this.id = const Value.absent(),
+    required String jellyfinId,
+    required DateTime playedAt,
+  })  : jellyfinId = Value(jellyfinId),
+        playedAt = Value(playedAt);
+  static Insertable<Play> custom({
+    Expression<int>? id,
+    Expression<String>? jellyfinId,
+    Expression<DateTime>? playedAt,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (jellyfinId != null) 'jellyfin_id': jellyfinId,
+      if (playedAt != null) 'played_at': playedAt,
+    });
+  }
+
+  PlaysCompanion copyWith(
+      {Value<int>? id, Value<String>? jellyfinId, Value<DateTime>? playedAt}) {
+    return PlaysCompanion(
+      id: id ?? this.id,
+      jellyfinId: jellyfinId ?? this.jellyfinId,
+      playedAt: playedAt ?? this.playedAt,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (jellyfinId.present) {
+      map['jellyfin_id'] = Variable<String>(jellyfinId.value);
+    }
+    if (playedAt.present) {
+      map['played_at'] = Variable<DateTime>(playedAt.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PlaysCompanion(')
+          ..write('id: $id, ')
+          ..write('jellyfinId: $jellyfinId, ')
+          ..write('playedAt: $playedAt')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
@@ -2789,6 +3011,7 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $PendingChangesTable pendingChanges = $PendingChangesTable(this);
   late final $DownloadedEpisodesTable downloadedEpisodes =
       $DownloadedEpisodesTable(this);
+  late final $PlaysTable plays = $PlaysTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -2800,7 +3023,8 @@ abstract class _$AppDatabase extends GeneratedDatabase {
         serverConfigs,
         localTracks,
         pendingChanges,
-        downloadedEpisodes
+        downloadedEpisodes,
+        plays
       ];
 }
 
@@ -4204,6 +4428,134 @@ typedef $$DownloadedEpisodesTableProcessedTableManager = ProcessedTableManager<
     ),
     DownloadedEpisode,
     PrefetchHooks Function()>;
+typedef $$PlaysTableCreateCompanionBuilder = PlaysCompanion Function({
+  Value<int> id,
+  required String jellyfinId,
+  required DateTime playedAt,
+});
+typedef $$PlaysTableUpdateCompanionBuilder = PlaysCompanion Function({
+  Value<int> id,
+  Value<String> jellyfinId,
+  Value<DateTime> playedAt,
+});
+
+class $$PlaysTableFilterComposer extends Composer<_$AppDatabase, $PlaysTable> {
+  $$PlaysTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get jellyfinId => $composableBuilder(
+      column: $table.jellyfinId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get playedAt => $composableBuilder(
+      column: $table.playedAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$PlaysTableOrderingComposer
+    extends Composer<_$AppDatabase, $PlaysTable> {
+  $$PlaysTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get jellyfinId => $composableBuilder(
+      column: $table.jellyfinId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get playedAt => $composableBuilder(
+      column: $table.playedAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$PlaysTableAnnotationComposer
+    extends Composer<_$AppDatabase, $PlaysTable> {
+  $$PlaysTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get jellyfinId => $composableBuilder(
+      column: $table.jellyfinId, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get playedAt =>
+      $composableBuilder(column: $table.playedAt, builder: (column) => column);
+}
+
+class $$PlaysTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $PlaysTable,
+    Play,
+    $$PlaysTableFilterComposer,
+    $$PlaysTableOrderingComposer,
+    $$PlaysTableAnnotationComposer,
+    $$PlaysTableCreateCompanionBuilder,
+    $$PlaysTableUpdateCompanionBuilder,
+    (Play, BaseReferences<_$AppDatabase, $PlaysTable, Play>),
+    Play,
+    PrefetchHooks Function()> {
+  $$PlaysTableTableManager(_$AppDatabase db, $PlaysTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PlaysTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PlaysTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PlaysTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> jellyfinId = const Value.absent(),
+            Value<DateTime> playedAt = const Value.absent(),
+          }) =>
+              PlaysCompanion(
+            id: id,
+            jellyfinId: jellyfinId,
+            playedAt: playedAt,
+          ),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String jellyfinId,
+            required DateTime playedAt,
+          }) =>
+              PlaysCompanion.insert(
+            id: id,
+            jellyfinId: jellyfinId,
+            playedAt: playedAt,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$PlaysTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $PlaysTable,
+    Play,
+    $$PlaysTableFilterComposer,
+    $$PlaysTableOrderingComposer,
+    $$PlaysTableAnnotationComposer,
+    $$PlaysTableCreateCompanionBuilder,
+    $$PlaysTableUpdateCompanionBuilder,
+    (Play, BaseReferences<_$AppDatabase, $PlaysTable, Play>),
+    Play,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -4222,4 +4574,6 @@ class $AppDatabaseManager {
       $$PendingChangesTableTableManager(_db, _db.pendingChanges);
   $$DownloadedEpisodesTableTableManager get downloadedEpisodes =>
       $$DownloadedEpisodesTableTableManager(_db, _db.downloadedEpisodes);
+  $$PlaysTableTableManager get plays =>
+      $$PlaysTableTableManager(_db, _db.plays);
 }
