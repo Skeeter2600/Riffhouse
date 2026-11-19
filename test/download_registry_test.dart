@@ -133,6 +133,44 @@ void main() {
     expect(registry.downloadedTrackIds, isEmpty);
   });
 
+  test('downloaded check follows every registry change', () async {
+    await setUp0({});
+    await cacheFile('a');
+    await cacheFile('t1');
+    await cacheFile('t2');
+    expect(registry.isTrackDownloaded('a'), isFalse);
+
+    await registry.setSets(pinned: {'a'});
+    expect(registry.isTrackDownloaded('a'), isTrue);
+    await registry.pinTracks(['t2']);
+    expect(registry.isTrackDownloaded('t2'), isTrue);
+    await registry.setSets(pinned: {});
+    expect(registry.isTrackDownloaded('a'), isFalse);
+    expect(registry.isTrackDownloaded('t2'), isFalse);
+
+    await registry.setSets(playlists: {'local_1'});
+    expect(registry.isTrackDownloaded('t1'), isFalse);
+    await registry.storePlaylistTrackIds('local_1', 'Road', ['t1']);
+    expect(registry.isTrackDownloaded('t1'), isTrue);
+    expect(registry.downloadedTrackIds, {'t1'});
+
+    await registry.replacePlaylistId('local_1', 'srv1');
+    expect(registry.isTrackDownloaded('t1'), isTrue);
+    await registry.storePlaylistTrackIds('srv1', 'Road', ['t2']);
+    expect(registry.isTrackDownloaded('t1'), isFalse);
+    expect(registry.isTrackDownloaded('t2'), isTrue);
+
+    await registry.forgetPlaylist('srv1');
+    expect(registry.isTrackDownloaded('t2'), isFalse);
+
+    // A reload from storage replaces everything held in memory.
+    await registry.setSets(playlists: {'srv1'});
+    await registry.storePlaylistTrackIds('srv1', 'Road', ['t2']);
+    SharedPreferences.setMockInitialValues({});
+    await registry.load();
+    expect(registry.isTrackDownloaded('t2'), isFalse);
+  });
+
   test('keyFor strips api_key and ApiKey only', () async {
     await setUp0({});
     const want = 'http://h/Items/a/Images/Primary?tag=x';

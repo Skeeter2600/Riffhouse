@@ -31,6 +31,10 @@ class DownloadRegistry {
   final Map<String, List<String>> _lists = {};
   final Map<String, String> _names = {};
 
+  /// Pinned ids plus every downloaded playlist's ids; rebuilt lazily after
+  /// any change ([_changed]) instead of on every lookup.
+  Set<String>? _wanted;
+
   DownloadRegistry(this.db, this.cache);
 
   Set<String> get pinnedTrackIds => _pinned;
@@ -48,7 +52,7 @@ class DownloadRegistry {
       _names[row.jellyfinId] = row.name;
       _lists[row.jellyfinId] = _decode(row.trackIdsJson);
     }
-    revision.value++;
+    _changed();
   }
 
   static List<String> _decode(String json) {
@@ -67,7 +71,7 @@ class DownloadRegistry {
     if (pinned != null) _pinned = {...pinned};
     if (playlists != null) _playlists = {...playlists};
     if (albums != null) _albums = {...albums};
-    revision.value++;
+    _changed();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(pinnedKey, _pinned.toList());
     await prefs.setStringList(playlistsKey, _playlists.toList());
@@ -86,13 +90,14 @@ class DownloadRegistry {
       String playlistId, String name, List<String> ids) async {
     _lists[playlistId] = List.of(ids);
     _names[playlistId] = name;
+    _wanted = null;
     await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
       jellyfinId: Value(playlistId),
       name: Value(name),
       trackIdsJson: Value(jsonEncode(ids)),
       lastSyncedAt: Value(DateTime.now()),
     ));
-    revision.value++;
+    _changed();
   }
 
   /// A playlist made offline got its server id: carries its stored list,
@@ -103,10 +108,11 @@ class DownloadRegistry {
     final name = _names.remove(oldId);
     if (list != null) _lists[newId] = list;
     if (name != null) _names[newId] = name;
+    _wanted = null;
     if (_playlists.contains(oldId)) {
       await setSets(playlists: {..._playlists.where((id) => id != oldId), newId});
     } else {
-      revision.value++;
+      _changed();
     }
   }
 
@@ -115,11 +121,17 @@ class DownloadRegistry {
   Future<void> forgetPlaylist(String playlistId) async {
     _lists.remove(playlistId);
     _names.remove(playlistId);
+    _wanted = null;
     await setSets(
         playlists: {..._playlists.where((id) => id != playlistId)});
   }
 
-  Set<String> get _wantedIds => {
+  void _changed() {
+    _wanted = null;
+    revision.value++;
+  }
+
+  Set<String> get _wantedIds => _wanted ??= {
         ..._pinned,
         for (final id in _playlists) ...playlistTrackIds(id),
       };
