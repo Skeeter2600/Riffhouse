@@ -37,16 +37,7 @@ class PlaylistService {
     final serverPlaylists = await musicService.getPlaylists();
 
     for (final playlist in serverPlaylists) {
-      final existing = await db.getLocalPlaylist(playlist.id);
-      await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
-        id: existing != null ? Value(existing.id) : const Value.absent(),
-        jellyfinId: Value(playlist.id),
-        name: Value(playlist.name),
-        trackIdsJson: existing != null 
-            ? Value(existing.trackIdsJson) 
-            : const Value('[]'),
-        lastSyncedAt: Value(DateTime.now()),
-      ));
+      await db.upsertServerPlaylist(playlist.id, playlist.name);
     }
   }
 

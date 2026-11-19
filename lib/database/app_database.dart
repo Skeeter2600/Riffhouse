@@ -242,6 +242,28 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Records a playlist seen on the server. A new row starts with an empty
+  /// track list; an existing row only gets its name and sync time updated,
+  /// so a list stored meanwhile (by pruning or an edit) is never overwritten.
+  Future<void> upsertServerPlaylist(String jellyfinId, String name) {
+    final now = DateTime.now();
+    return into(localPlaylists).insert(
+      LocalPlaylistsCompanion.insert(
+        jellyfinId: jellyfinId,
+        name: name,
+        trackIdsJson: '[]',
+        lastSyncedAt: now,
+      ),
+      onConflict: DoUpdate(
+        (_) => LocalPlaylistsCompanion(
+          name: Value(name),
+          lastSyncedAt: Value(now),
+        ),
+        target: [localPlaylists.jellyfinId],
+      ),
+    );
+  }
+
   Future<int> deleteLocalPlaylist(String jellyfinId) =>
       (delete(localPlaylists)..where((t) => t.jellyfinId.equals(jellyfinId)))
           .go();

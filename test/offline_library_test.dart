@@ -14,6 +14,7 @@ import 'package:riffhouse/providers/offline_provider.dart';
 import 'package:riffhouse/screens/liked_songs_screen.dart';
 import 'package:riffhouse/services/favorites_store.dart';
 import 'package:riffhouse/services/music_service.dart';
+import 'package:riffhouse/services/playlist_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 JellyfinTrack t(String id,
@@ -70,6 +71,54 @@ class _LikeService extends Fake implements MusicService {
   @override
   Future<bool> setFavorite(String trackId, bool favorite) async => true;
 }
+
+class _CountingService extends Fake implements MusicService {
+  final calls = <String, int>{};
+  void _count(String name) => calls[name] = (calls[name] ?? 0) + 1;
+
+  @override
+  Future<List<JellyfinAlbum>> getAlbums() async {
+    _count('albums');
+    return const [JellyfinAlbum(id: 'a', name: 'A', artist: 'X', trackCount: 1)];
+  }
+
+  @override
+  Future<List<JellyfinArtist>> getArtists() async {
+    _count('artists');
+    return const [JellyfinArtist(id: 'x', name: 'X')];
+  }
+
+  @override
+  Future<List<JellyfinPlaylist>> getPlaylists() async {
+    _count('playlists');
+    return const [JellyfinPlaylist(id: 'p1', name: 'Road', trackCount: 2)];
+  }
+
+  @override
+  Future<List<JellyfinTrack>> getAlbumTracks(String albumId) async {
+    _count('albumTracks');
+    return [t('1')];
+  }
+
+  @override
+  Future<List<JellyfinTrack>> getPlaylistTracks(String playlistId,
+      {bool throwOnError = false}) async {
+    _count('playlistTracks');
+    return [t('1')];
+  }
+}
+
+/// A database whose playlist read is already out of date: it answers with
+/// the row as it was before another writer (pruning) stored a new list.
+class _StaleReadDb extends AppDatabase {
+  _StaleReadDb() : super.forTesting(NativeDatabase.memory());
+
+  @override
+  Future<LocalPlaylist?> getLocalPlaylist(String jellyfinId) async =>
+      row(jellyfinId, 'Road', '[]');
+}
+
+final _bump = StateProvider<int>((ref) => 0);
 
 ProviderContainer offlineContainer(_FakeRegistry registry,
     {AppDatabase? db}) {
@@ -220,5 +269,128 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(find.text('1 song'), findsOneWidget);
+  });
+
+  group('online lists ignore download changes', () {
+    test('a registry or podcast revision does not refetch from the server',
+        () async {
+      final service = _CountingService();
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      final c = ProviderContainer(overrides: [
+        downloadRegistryRevisionProvider.overrideWith((ref) => ref.watch(_bump)),
+        podcastDownloadRevisionProvider.overrideWith((ref) => ref.watch(_bump)),
+        musicServiceProvider.overrideWithValue(service),
+        databaseProvider.overrideWithValue(db),
+      ]);
+      addTearDown(c.dispose);
+      final subs = [
+        c.listen(albumsProvider, (_, __) {}),
+        c.listen(artistsProvider, (_, __) {}),
+        c.listen(playlistsProvider, (_, __) {}),
+        c.listen(albumTracksProvider('a'), (_, __) {}),
+        c.listen(playlistTracksProvider('p1'), (_, __) {}),
+      ];
+      addTearDown(() {
+        for (final s in subs) {
+          s.close();
+        }
+      });
+      await c.read(albumsProvider.future);
+      await c.read(artistsProvider.future);
+      await c.read(playlistsProvider.future);
+      await c.read(albumTracksProvider('a').future);
+      await c.read(playlistTracksProvider('p1').future);
+
+      for (var i = 0; i < 3; i++) {
+        c.read(_bump.notifier).state++;
+        await Future<void>.delayed(Duration.zero);
+        await c.read(albumsProvider.future);
+        await c.read(artistsProvider.future);
+        await c.read(playlistsProvider.future);
+        await c.read(albumTracksProvider('a').future);
+        await c.read(playlistTracksProvider('p1').future);
+      }
+      expect(service.calls, {
+        'albums': 1,
+        'artists': 1,
+        'playlists': 1,
+        'albumTracks': 1,
+        'playlistTracks': 1,
+      });
+    });
+
+    test('offline lists still follow download changes', () async {
+      var downloads = [t('1', albumId: 'a', albumName: 'A')];
+      final c = ProviderContainer(overrides: [
+        offlineStatusProvider.overrideWith(() => _OfflineStatus()),
+        downloadRegistryRevisionProvider.overrideWith((ref) => ref.watch(_bump)),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        musicServiceProvider.overrideWithValue(null),
+        downloadedTracksProvider.overrideWith((ref) async {
+          ref.watch(downloadRegistryRevisionProvider);
+          return downloads;
+        }),
+      ]);
+      addTearDown(c.dispose);
+      final sub = c.listen(albumsProvider, (_, __) {});
+      addTearDown(sub.close);
+      expect((await c.read(albumsProvider.future)).map((a) => a.id), ['a']);
+      downloads = [
+        ...downloads,
+        t('2', albumId: 'b', albumName: 'B'),
+      ];
+      c.read(_bump.notifier).state++;
+      await Future<void>.delayed(Duration.zero);
+      expect((await c.read(albumsProvider.future)).map((a) => a.id),
+          ['a', 'b']);
+    });
+  });
+
+  group('online playlist sync keeps stored track lists', () {
+    Future<void> storeList(AppDatabase db) => db.upsertLocalPlaylist(
+        LocalPlaylistsCompanion(
+          jellyfinId: const Value('p1'),
+          name: const Value('Road'),
+          trackIdsJson: const Value('["t1","t2"]'),
+          lastSyncedAt: Value(DateTime(2026)),
+        ));
+
+    test('PlaylistService.syncPlaylists', () async {
+      final db = _StaleReadDb();
+      addTearDown(db.close);
+      await storeList(db);
+      await PlaylistService(db, _CountingService()).syncPlaylists();
+      final rows = await db.getAllLocalPlaylists();
+      expect(rows.single.trackIdsJson, '["t1","t2"]');
+    });
+
+    test('playlistsProvider build and refresh', () async {
+      final db = _StaleReadDb();
+      addTearDown(db.close);
+      await storeList(db);
+      final c = ProviderContainer(overrides: [
+        downloadRegistryRevisionProvider.overrideWith((ref) => 0),
+        podcastDownloadRevisionProvider.overrideWith((ref) => 0),
+        musicServiceProvider.overrideWithValue(_CountingService()),
+        databaseProvider.overrideWithValue(db),
+      ]);
+      addTearDown(c.dispose);
+      await c.read(playlistsProvider.future);
+      expect((await db.getAllLocalPlaylists()).single.trackIdsJson,
+          '["t1","t2"]');
+      await c.read(playlistsProvider.notifier).refresh();
+      expect((await db.getAllLocalPlaylists()).single.trackIdsJson,
+          '["t1","t2"]');
+    });
+
+    test('a new server playlist gets an empty list', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      await PlaylistService(db, _CountingService()).syncPlaylists();
+      final rows = await db.getAllLocalPlaylists();
+      expect(rows.single.jellyfinId, 'p1');
+      expect(rows.single.trackIdsJson, '[]');
+    });
   });
 }
