@@ -249,7 +249,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         if (index == _currentIndex && trackId == _activeTrackId) return;
         // Server dropped: silently pass over what cannot play. Nothing is
         // saved or marked for the skipped item.
-        if (await _skipIfUnplayable(index)) return;
+        if ((await _skipIfUnplayable(index)).handled) return;
         if (_reordering || index >= _queue.length || _queue[index].id != trackId) {
           return;
         }
@@ -552,7 +552,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   Stream<Duration> get positionStream => _player.positionStream;
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    // Parked on something that cannot play: move on instead of streaming it.
+    final r = await _skipIfUnplayable(_currentIndex);
+    if (r.handled && !r.jumped) return;
+    await _player.play();
+  }
 
   @override
   Future<void> pause() async {
@@ -569,14 +574,23 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   }
 
   /// If the track at [index] cannot play right now, moves on to the next
-  /// playable one (or pauses when there is none). The queue is untouched.
-  /// Returns true when [index] was unplayable and has been dealt with.
-  /// Jumps only ever go forward, so repeated calls cannot loop.
-  Future<bool> _skipIfUnplayable(int index) async {
-    if (index < 0 || index >= _queue.length) return false;
-    final playability = Playability.instance;
-    if (playability.canPlay(_queue[index])) return false;
-    final next = nextPlayableIndex(_queue, index + 1, playability.canPlay);
+  /// playable one (wrapping on repeat-all, or after trying smart continue),
+  /// else pauses. The queue is only ever appended to, never trimmed.
+  /// `handled` is true when [index] was unplayable; `jumped` when playback
+  /// was moved to another track. Forward jumps raise the index; the single
+  /// repeat-all wrap lands on a playable track, so calls cannot loop.
+  Future<({bool handled, bool jumped})> _skipIfUnplayable(int index) async {
+    const none = (handled: false, jumped: false);
+    if (index < 0 || index >= _queue.length) return none;
+    final canPlay = Playability.instance.canPlay;
+    if (canPlay(_queue[index])) return none;
+    var next = nextPlayableIndex(_queue, index + 1, canPlay);
+    if (next == null && _player.loopMode == LoopMode.all) {
+      next = wrapPlayableIndex(_queue, index, canPlay);
+    }
+    if (next == null && await _handleSmartContinue(autoPlay: false)) {
+      next = nextPlayableIndex(_queue, index + 1, canPlay);
+    }
     if (next == null) {
       await _player.pause();
       // Show the item we are parked on without touching its saved position.
@@ -584,10 +598,10 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       _activeTrackId = _queue[index].id;
       mediaItem.add(_trackToMediaItem(_queue[index]));
       _emitPlaybackState();
-      return true;
+      return (handled: true, jumped: false);
     }
     await _player.seek(Duration.zero, index: next);
-    return true;
+    return (handled: true, jumped: true);
   }
 
   @override
@@ -625,7 +639,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       if (_player.position > const Duration(seconds: 5)) {
         await seek(Duration.zero);
       } else {
-        await _player.seekToPrevious();
+        final prev = previousPlayableIndex(
+            _queue, _currentIndex - 1, Playability.instance.canPlay);
+        if (prev != null) {
+          await _player.seek(Duration.zero, index: prev);
+        } else {
+          await seek(Duration.zero);
+        }
       }
     }
   }

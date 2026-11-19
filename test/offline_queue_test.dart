@@ -33,6 +33,29 @@ void main() {
     });
   });
 
+  group('previousPlayableIndex', () {
+    test('finds the closest earlier playable track, inclusive', () {
+      expect(previousPlayableIndex(queue, 3, onlyAE), 0);
+      expect(previousPlayableIndex(queue, 4, onlyAE), 4);
+    });
+
+    test('returns null when nothing playable lies behind', () {
+      expect(previousPlayableIndex(queue, 3, (t) => t.id == 'e'), isNull);
+      expect(previousPlayableIndex(queue, -1, (_) => true), isNull);
+    });
+  });
+
+  group('wrapPlayableIndex', () {
+    test('first playable track before the given index', () {
+      expect(wrapPlayableIndex(queue, 4, onlyAE), 0);
+    });
+
+    test('null when nothing playable before it', () {
+      expect(wrapPlayableIndex(queue, 4, (t) => t.id == 'e'), isNull);
+      expect(wrapPlayableIndex(queue, 0, (_) => true), isNull);
+    });
+  });
+
   group('playableQueueEntries', () {
     test('hides unplayable tracks but keeps real queue indices', () {
       final entries = playableQueueEntries(queue, onlyAE);

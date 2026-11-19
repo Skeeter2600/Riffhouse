@@ -83,3 +83,27 @@ List<MapEntry<int, JellyfinTrack>> playableQueueEntries(
       for (var i = 0; i < queue.length; i++)
         if (canPlay(queue[i])) MapEntry(i, queue[i]),
     ];
+
+/// Last index <= [from] whose track [canPlay], or null if none.
+int? previousPlayableIndex(
+  List<JellyfinTrack> queue,
+  int from,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = min(from, queue.length - 1); i >= 0; i--) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
+
+/// First playable index before [before] (used to wrap round on repeat-all).
+int? wrapPlayableIndex(
+  List<JellyfinTrack> queue,
+  int before,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = 0; i < min(before, queue.length); i++) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
