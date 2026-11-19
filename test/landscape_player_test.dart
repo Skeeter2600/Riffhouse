@@ -10,6 +10,8 @@ import 'package:riffhouse/providers/download_provider.dart';
 import 'package:riffhouse/providers/offline_provider.dart';
 import 'package:riffhouse/providers/podcast_download_provider.dart';
 import 'package:riffhouse/screens/player_screen.dart';
+import 'package:riffhouse/widgets/offline_badge.dart';
+import 'package:riffhouse/widgets/player_download_button.dart';
 import 'package:riffhouse/services/cache_service.dart';
 import 'package:drift/native.dart';
 
@@ -24,6 +26,11 @@ class _FakeRegistry implements DownloadRegistry {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _OfflineNotifier extends OfflineStatusNotifier {
+  @override
+  OfflineStatus build() => const OfflineStatus(serverReachable: false);
 }
 
 class _FakePodcastDownloads extends PodcastDownloadNotifier {}
@@ -47,11 +54,13 @@ JellyfinTrack _t(String id) => JellyfinTrack(
       serverId: id.startsWith('podcast_') ? '' : 's',
     );
 
-Future<void> _pump(WidgetTester tester, JellyfinTrack track, Size size) async {
+Future<void> _pump(WidgetTester tester, JellyfinTrack track, Size size,
+    {bool offline = false}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 2.625;
   await tester.pumpWidget(ProviderScope(
     overrides: [
+      if (offline) offlineStatusProvider.overrideWith(_OfflineNotifier.new),
       downloadProvider.overrideWith(_FakeDownloads.new),
       downloadRegistryProvider.overrideWithValue(_FakeRegistry()),
       downloadRegistryRevisionProvider.overrideWithValue(0),
@@ -74,15 +83,15 @@ void main() {
   setUp(() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     PodcastDownloadStore.instance = PodcastDownloadStore(db, CacheService(db));
+    DownloadRegistry.instance = _FakeRegistry();
   });
   tearDown(() => db.close());
-
 
   void expectUsable(WidgetTester tester, Size physical, Finder f) {
     expect(tester.takeException(), isNull);
     expect(f, findsOneWidget);
-    final screen = Offset.zero &
-        Size(physical.width / 2.625, physical.height / 2.625);
+    final screen =
+        Offset.zero & Size(physical.width / 2.625, physical.height / 2.625);
     expect(screen.contains(tester.getCenter(f)), isTrue);
     expect(f.hitTestable(), findsOneWidget);
   }
@@ -91,10 +100,16 @@ void main() {
       (tester) async {
     addTearDown(tester.view.reset);
     const size = Size(2400, 1080);
-    await _pump(tester, _t('t1'), size);
+    await _pump(tester, _t('t1'), size, offline: true);
     expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
-    expect(find.byIcon(Icons.queue_music_rounded), findsOneWidget);
+    expect(find.byType(OfflineBadge), findsOneWidget);
+    expect(find.textContaining('Offline'), findsOneWidget);
+    expect(find.byType(PlayerDownloadButton), findsOneWidget);
     expect(find.byIcon(Icons.playlist_add_rounded), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.queue_music_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Queue'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('landscape podcast player: skip episode hittable',
@@ -106,8 +121,22 @@ void main() {
     expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
   });
 
-  testWidgets('portrait player still renders without overflow',
-      (tester) async {
+  for (final logical in const [Size(700, 600), Size(640, 360)]) {
+    for (final id in ['t1', 'podcast_g1']) {
+      testWidgets('window $logical, $id stays usable', (tester) async {
+        addTearDown(tester.view.reset);
+        final size = logical * 2.625;
+        await _pump(tester, _t(id), size);
+        expectUsable(tester, size, find.byKey(const Key('player-play-pause')));
+        if (id.startsWith('podcast_')) {
+          expectUsable(
+              tester, size, find.byKey(const Key('player-skip-episode')));
+        }
+      });
+    }
+  }
+
+  testWidgets('portrait player still renders without overflow', (tester) async {
     addTearDown(tester.view.reset);
     const size = Size(1080, 2400);
     await _pump(tester, _t('t1'), size);

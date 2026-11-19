@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui';
 
 import 'package:audio_service/audio_service.dart';
@@ -128,7 +129,7 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
           SafeArea(
             child: LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth > constraints.maxHeight) {
+                if (_landscapeArtSide(constraints) != null) {
                   return _buildLandscape(constraints, artUrl, track, queueState,
                       queueNotifier, progress);
                 }
@@ -155,6 +156,20 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     );
   }
 
+  static const _landscapePad = 16.0;
+  static const _minRightPane = 320.0;
+
+  /// Side of the square art in landscape, or null when the window is not
+  /// wide enough to leave the right pane [_minRightPane] (use portrait).
+  double? _landscapeArtSide(BoxConstraints c) {
+    if (c.maxWidth <= c.maxHeight) return null;
+    final side = math
+        .min(c.maxHeight - _landscapePad * 2, c.maxWidth * 0.45)
+        .clamp(0.0, double.infinity);
+    final right = c.maxWidth - side - _landscapePad * 2;
+    return right < _minRightPane ? null : side;
+  }
+
   /// Landscape (Layout A): square art filling the height on the left, the
   /// rest in a scrollable column on the right.
   Widget _buildLandscape(
@@ -165,12 +180,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen>
     QueueNotifier queueNotifier,
     double progress,
   ) {
-    const pad = 16.0;
-    final side = constraints.maxHeight - pad * 2;
+    final side = _landscapeArtSide(constraints)!;
     return Row(
       children: [
         Padding(
-          padding: const EdgeInsets.all(pad),
+          padding: const EdgeInsets.all(_landscapePad),
           child: SizedBox(
               width: side,
               height: side,
