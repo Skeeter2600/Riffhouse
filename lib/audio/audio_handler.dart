@@ -78,6 +78,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// by the player during that window are transient and must be ignored.
   bool _reordering = false;
 
+  /// Where the queue being loaded starts. Until the player reports this
+  /// index, the ones it reports still belong to the previous queue.
+  int? _pendingIndex;
+
+  /// Counts the queues picked, so that loading one can tell it was replaced.
+  int _queuePicks = 0;
+
   // Playback settings (persisted; see [setGaplessEnabled] / [setCrossfadeEnabled]).
   static const _gaplessPrefKey = 'playback_gapless_enabled';
   static const _crossfadePrefKey = 'playback_crossfade_enabled';
@@ -258,6 +265,10 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     // Keep mediaItem in sync with the currently active track.
     _player.currentIndexStream.listen((index) async {
       if (_reordering) return;
+      if (_pendingIndex != null) {
+        if (index != _pendingIndex) return;
+        _pendingIndex = null;
+      }
       if (index != null && index < _queue.length) {
         final trackId = _queue[index].id;
         if (index == _currentIndex && trackId == _activeTrackId) return;
@@ -525,11 +536,30 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     unawaited(_savePlaybackState());
     unawaited(_savePlaybackPositionImmediately(Duration.zero));
 
-    final sources = _queue.map(_buildAudioSource).toList();
-    final concatenating = ConcatenatingAudioSource(children: sources);
-    await _cancelCrossfade();
-    await _player.setShuffleModeEnabled(false);
-    await _player.setAudioSource(concatenating, initialIndex: _currentIndex);
+    await _loadAndPlayQueue();
+  }
+
+  /// Loads [_queue] into the player and plays it from [_currentIndex].
+  Future<void> _loadAndPlayQueue() async {
+    final pick = ++_queuePicks;
+    _pendingIndex = _currentIndex;
+    try {
+      await _cancelCrossfade();
+      // A player that is still starting up finishes its first load before it
+      // takes another, however slow the server is. Stopping abandons it.
+      if (_player.processingState == ProcessingState.loading) {
+        await _player.stop();
+      }
+      await _player.setShuffleModeEnabled(false);
+      if (pick != _queuePicks) return; // Something else was picked meanwhile.
+      await _player.setAudioSource(
+        ConcatenatingAudioSource(
+            children: _queue.map(_buildAudioSource).toList()),
+        initialIndex: _currentIndex,
+      );
+    } finally {
+      if (pick == _queuePicks) _pendingIndex = null;
+    }
     await _player.play();
   }
 
@@ -571,17 +601,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     unawaited(_savePlaybackState());
     unawaited(_savePlaybackPositionImmediately(Duration.zero));
 
-    final sources = _queue.map(_buildAudioSource).toList();
-    final concatenating = ConcatenatingAudioSource(children: sources);
-
     final initialIndex = _currentIndex;
-    await _cancelCrossfade();
-    await _player.setShuffleModeEnabled(false);
-    await _player.setAudioSource(
-      concatenating,
-      initialIndex: initialIndex,
-    );
-    await _player.play();
+    await _loadAndPlayQueue();
 
     _prefetchNext(initialIndex);
   }
@@ -2334,7 +2355,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         );
       }).toList();
 
-      if (tracks.isEmpty) return;
+      // Restoring waits for the server, so something may be playing by now.
+      if (tracks.isEmpty || _queue.isNotEmpty) return;
 
       final index = prefs.getInt('playback_queue_index') ?? 0;
       final positionMs = prefs.getInt('playback_position_ms') ?? 0;
@@ -2346,6 +2368,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       _currentSourceTitle = prefs.getString('playback_source_title');
 
       _queue = List<JellyfinTrack>.from(tracks);
+      final picks = _queuePicks;
       _currentIndex = index;
       _activeTrackId = null;
 
@@ -2382,6 +2405,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       final loopMode = LoopMode.values[repeatModeInt];
       await _player.setLoopMode(loopMode);
       await _player.setShuffleModeEnabled(false);
+
+      if (picks != _queuePicks) return;
 
       // Set audio source but do NOT play
       final sources = tracks.map(_buildAudioSource).toList();
