@@ -207,6 +207,65 @@ void main() {
     });
   });
 
+  group('reconnecting', () {
+    test('retries soon after going offline, then settles at the interval', () {
+      fakeAsync((async) {
+        var probes = 0;
+        final m = _monitor(() async {
+          probes++;
+          return false;
+        });
+        m.start();
+        async.flushMicrotasks();
+        expect(probes, 1);
+        async.elapse(const Duration(seconds: 2));
+        expect(probes, 2);
+        async.elapse(const Duration(seconds: 4));
+        expect(probes, 3);
+        async.elapse(const Duration(minutes: 5));
+        final settled = probes;
+        async.elapse(const Duration(minutes: 1));
+        expect(probes - settled, 4);
+        m.dispose();
+      });
+    });
+
+    test('a network change during a failing probe probes again', () {
+      fakeAsync((async) {
+        final network = StreamController<bool>();
+        final slow = Completer<bool>();
+        final answers = [Future.value(false), slow.future, Future.value(true)];
+        final m = _monitor(() => answers.removeAt(0), internet: network.stream);
+        m.start();
+        async.elapse(const Duration(seconds: 2)); // The slow probe is running.
+        network.add(true);
+        async.flushMicrotasks();
+        slow.complete(false);
+        async.flushMicrotasks();
+        expect(m.serverReachable.value, isTrue);
+        m.dispose();
+        network.close();
+      });
+    });
+
+    test('any answer from the server ends offline mode', () async {
+      final temp = Directory.systemTemp.createTempSync('offline_conn');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final monitor = _monitor(() async => true)..serverReachable.value = false;
+      ConnectivityMonitor.instance = monitor;
+      addTearDown(() {
+        ConnectivityMonitor.instance = null;
+        monitor.dispose();
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'http://server.test/'))
+        ..httpClientAdapter = _FakeServer((_) => (200, '{"Items":[]}'))
+        ..interceptors.add(OfflineCacheInterceptor('user', directory: temp));
+      await dio.get('Users/user/Items');
+      await pumpEventQueue();
+      expect(monitor.serverReachable.value, isTrue);
+    });
+  });
+
   group('OfflineCacheInterceptor', () {
     late Directory temp;
     setUp(() => temp = Directory.systemTemp.createTempSync('offline_conn'));

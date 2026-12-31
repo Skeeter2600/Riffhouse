@@ -88,6 +88,8 @@ Future<void> main() async {
   // has not answered by then starts offline, so the first screen and Android
   // Auto are already filtered, and comes back on its first success.
   await monitor.start();
+  // Timers do not run while the phone sleeps. Lives as long as the app.
+  AppLifecycleListener(onResume: monitor.retryNow);
 
   Playability.instance = buildPlayability(
     serverReachable: () =>

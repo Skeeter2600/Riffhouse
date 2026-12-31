@@ -29,6 +29,8 @@ class ConnectivityMonitor {
   Timer? _timer;
   StreamSubscription<bool>? _subscription;
   bool _probing = false;
+  bool _probeAgain = false;
+  int _failedRetries = 0;
   bool _disposed = false;
 
   ConnectivityMonitor({
@@ -79,7 +81,7 @@ class ConnectivityMonitor {
     }
     _subscription = _internetChanges.listen((available) {
       internetAvailable.value = available;
-      probeNow();
+      retryNow();
     });
     _schedule();
   }
@@ -96,9 +98,35 @@ class ConnectivityMonitor {
     _timer?.cancel();
     if (_disposed) return;
     _timer = Timer(
-      serverReachable.value ? onlineInterval : offlineInterval,
-      probeNow,
+      serverReachable.value ? onlineInterval : _offlineDelay(),
+      () {
+        if (!serverReachable.value) _failedRetries++;
+        probeNow();
+      },
     );
+  }
+
+  /// 2, 4 and 8 s after going offline (a VPN or Wi-Fi is often just slow to
+  /// connect), then every [offlineInterval].
+  Duration _offlineDelay() => _failedRetries < 3
+      ? Duration(seconds: 2 << _failedRetries)
+      : offlineInterval;
+
+  /// Probes because something changed: the network, or the app was reopened.
+  /// A probe already running may still fail from before that, so if it does,
+  /// another follows.
+  void retryNow() {
+    _failedRetries = 0;
+    if (_probing) {
+      _probeAgain = true;
+    } else {
+      unawaited(probeNow());
+    }
+  }
+
+  /// Called when the server answered a request.
+  void reportServerAnswer() {
+    if (!serverReachable.value) unawaited(probeNow());
   }
 
   /// Probes the server now. Does nothing if a probe is already running.
@@ -115,9 +143,13 @@ class ConnectivityMonitor {
       }
       if (_disposed) return;
       serverReachable.value = ok;
+      if (ok) _failedRetries = 0;
     } finally {
       _probing = false;
     }
+    final again = _probeAgain && !serverReachable.value;
+    _probeAgain = false;
+    if (again) return probeNow();
     _schedule();
   }
 

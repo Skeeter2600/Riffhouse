@@ -142,6 +142,7 @@ class OfflineCacheInterceptor extends Interceptor {
     if (response.statusCode == 200 &&
         (data is Map || data is List) &&
         _eligible(response.requestOptions)) {
+      ConnectivityMonitor.instance?.reportServerAnswer();
       await _store(response.requestOptions, data as Object);
     }
     handler.next(response);
