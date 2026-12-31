@@ -365,6 +365,14 @@ void main() {
     });
   }
 
+  test('the saved queue is back, paused, after launch', () async {
+    final handler = await start(savedQueue: true);
+    await wait(800);
+    expect(handler.queue.value.map((m) => m.id), ['old0', 'old1', 'old2']);
+    expect(handler.mediaItem.value?.id, 'old0');
+    expect(heard(), isEmpty);
+  });
+
   test('a new queue looks up its own next songs', () async {
     final handler = await start();
     await wait(100);

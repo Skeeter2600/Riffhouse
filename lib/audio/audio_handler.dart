@@ -2230,6 +2230,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   DateTime _lastSaveTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _savePlaybackState() async {
+    // At launch the player reports in before the saved queue is restored.
+    if (_queue.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final tracksJson = _queue.map((t) => {
