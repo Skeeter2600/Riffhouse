@@ -273,6 +273,7 @@ void main() {
     _loadTime = const Duration(milliseconds: 80);
     SharedPreferences.setMockInitialValues({
       'playback_gapless_enabled': false,
+      if (savedQueue) 'playback_position_ms': 7000,
       if (savedQueue)
         'playback_queue_tracks': jsonEncode([
           for (final t in _songs('old', 3)) {'id': t.id, 'name': t.name},
@@ -427,6 +428,11 @@ void main() {
     expect(handler.queue.value.map((m) => m.id), ['old0', 'old1', 'old2']);
     expect(handler.mediaItem.value?.id, 'old0');
     expect(heard(), isEmpty);
+    const saved = Duration(seconds: 7);
+    expect(platform.players.values.first.position, saved);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('playback_position_ms'), saved.inMilliseconds,
+        reason: 'reopening the app twice must not lose it either');
   });
 
   test('a new queue looks up its own next songs', () async {

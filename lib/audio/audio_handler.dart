@@ -2313,6 +2313,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   }
 
   void _savePlaybackPosition(Duration position) async {
+    if (_queue.isEmpty) return; // As in [_savePlaybackState].
     final now = DateTime.now();
     if (now.difference(_lastSaveTime) > const Duration(seconds: 5)) {
       _lastSaveTime = now;
@@ -2425,6 +2426,10 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         initialIndex: _currentIndex,
         initialPosition: Duration(milliseconds: positionMs),
       );
+      if (picks != _queuePicks) return;
+      // Becoming the current track saved it as starting from the beginning.
+      await _savePlaybackPositionImmediately(Duration(milliseconds: positionMs),
+          podcast: false);
 
       // Emit initial playbackState (including repeat/shuffle) so UI is updated
       _emitPlaybackState();
