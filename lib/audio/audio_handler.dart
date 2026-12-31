@@ -2110,6 +2110,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// Connectivity or downloads changed: refresh the snapshot, then re-publish
   /// the queue and tell Android Auto to re-read every node it has opened.
   Future<void> _onPlayabilityChanged() async {
+    _failedDownloads.clear(); // Art may load now.
     // Mixes resolved under the old connectivity are wrong now.
     _autoHandler.clearSmartMixes();
     _mixEpoch++;

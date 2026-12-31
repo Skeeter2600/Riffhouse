@@ -3,8 +3,12 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 /// Album and artist art that stays on disk for good, so downloaded music
 /// still has its pictures when the server is gone.
 class AppImageCache {
+  /// Folder in the app's cache. PublicFileProvider.kt only lets Android Auto
+  /// and the media controls read art from this one.
+  static const folder = 'riffhouseImages';
+
   static final CacheManager manager = CacheManager(Config(
-    'riffhouseImages',
+    folder,
     stalePeriod: const Duration(days: 3650),
     maxNrOfCacheObjects: 50000,
   ));
