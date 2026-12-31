@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -188,7 +189,18 @@ class _FakePlayer extends AudioPlayerPlatform {
   Future<ConcatenatingInsertAllResponse> concatenatingInsertAll(
       ConcatenatingInsertAllRequest r) async {
     songs.insertAll(r.index, r.children.expand(_flatten));
+    if (r.index <= index) index += r.children.length;
+    _emit();
     return ConcatenatingInsertAllResponse();
+  }
+
+  @override
+  Future<ConcatenatingRemoveRangeResponse> concatenatingRemoveRange(
+      ConcatenatingRemoveRangeRequest r) async {
+    songs.removeRange(r.startIndex, r.endIndex);
+    if (r.endIndex <= index) index -= r.endIndex - r.startIndex;
+    _emit();
+    return ConcatenatingRemoveRangeResponse();
   }
 }
 
@@ -364,6 +376,50 @@ void main() {
       expect(handler.queue.value.map((m) => m.id), ['b0', 'b1', 'b2']);
     });
   }
+
+  for (final (name, songs, at, repeat) in [
+    ('mid playlist', 30, 4, AudioServiceRepeatMode.none),
+    ('first song', 30, 0, AudioServiceRepeatMode.none),
+    ('repeating', 30, 4, AudioServiceRepeatMode.all),
+    ('long playlist', 800, 4, AudioServiceRepeatMode.none),
+  ]) {
+    test('turning on shuffle while playing shuffles what follows: $name',
+        () async {
+      final handler = await start();
+      await wait(100);
+      final order = _songs('a', songs);
+      unawaited(handler.playQueue(order, at));
+      await wait(600);
+      await handler.setRepeatMode(repeat);
+      await handler.setShuffleMode(AudioServiceShuffleMode.all);
+      expect(heard(), ['a$at'], reason: 'the song keeps playing');
+      final ids = handler.currentQueue.map((t) => t.id).toList();
+      expect(ids.toSet().length, songs);
+      expect(ids, isNot(order.map((t) => t.id).toList()));
+      expect(platform.players.values.first.songs, ids);
+      await handler.skipToNext();
+      await wait(400);
+      expect(heard(), [ids[at + 1]]);
+      expect(handler.mediaItem.value?.id, ids[at + 1]);
+    });
+  }
+
+  test('Shuffle on the page of the playing playlist starts it shuffled',
+      () async {
+    final handler = await start();
+    await wait(100);
+    final order = _songs('a', 30);
+    unawaited(handler.playQueue(order, 4));
+    await wait(600);
+    unawaited(handler.playQueue(order, 0, shuffle: true));
+    await wait(700);
+    final ids = handler.currentQueue.map((t) => t.id).toList();
+    expect(ids, isNot(order.map((t) => t.id).toList()));
+    expect(platform.players.values.first.songs, ids);
+    expect(heard(), [ids.first]);
+    expect(handler.playbackState.value.shuffleMode,
+        AudioServiceShuffleMode.all);
+  });
 
   test('the saved queue is back, paused, after launch', () async {
     final handler = await start(savedQueue: true);
