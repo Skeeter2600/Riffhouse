@@ -543,6 +543,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   Future<void> _loadAndPlayQueue() async {
     final pick = ++_queuePicks;
     _pendingIndex = _currentIndex;
+    _smartContinueFuture = null; // It continues the previous queue.
     try {
       await _cancelCrossfade();
       // A player that is still starting up finishes its first load before it
@@ -648,8 +649,11 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     if (next == null && _player.loopMode == LoopMode.all) {
       next = wrapPlayableIndex(_queue, index, canPlay);
     }
-    if (next == null && await _handleSmartContinue(autoPlay: false)) {
-      next = nextPlayableIndex(_queue, index + 1, canPlay);
+    if (next == null) {
+      final picks = _queuePicks;
+      final continued = await _handleSmartContinue(autoPlay: false);
+      if (picks != _queuePicks) return (handled: true, jumped: false);
+      if (continued) next = nextPlayableIndex(_queue, index + 1, canPlay);
     }
     if (next == null) {
       await _player.pause();
@@ -1009,6 +1013,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   }) async {
     final oldIndex = _currentIndex;
     final audioSource = _player.audioSource;
+    final picks = _queuePicks;
     _reordering = true;
     try {
       if (audioSource is ConcatenatingAudioSource &&
@@ -1035,6 +1040,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           initialPosition: _player.position,
         );
       }
+      if (picks != _queuePicks) return; // Another queue was picked meanwhile.
       _queue = newQueue;
       _currentIndex = newIndex;
       _activeTrackId = newQueue[newIndex].id;
@@ -2439,18 +2445,21 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     if (_queue.isEmpty) return Future.value(false);
     final f = _runSmartContinue(autoPlay: autoPlay);
     _smartContinueFuture = f;
-    return f.whenComplete(() => _smartContinueFuture = null).then((v) => v);
+    return f.whenComplete(() {
+      if (identical(_smartContinueFuture, f)) _smartContinueFuture = null;
+    });
   }
 
   Future<bool> _runSmartContinue({bool autoPlay = false}) async {
+    final picks = _queuePicks;
     try {
       final currentTrack =
           _queue[_currentIndex < _queue.length ? _currentIndex : _queue.length - 1];
       final isPodcast = currentTrack.id.startsWith('podcast_');
 
       return isPodcast
-          ? await _continuePodcast(currentTrack, autoPlay: autoPlay)
-          : await _continueMusic(autoPlay: autoPlay);
+          ? await _continuePodcast(currentTrack, picks, autoPlay: autoPlay)
+          : await _continueMusic(picks, autoPlay: autoPlay);
     } catch (_) {
       return false;
     }
@@ -2477,7 +2486,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     return _queue;
   }
 
-  Future<bool> _continuePodcast(JellyfinTrack currentTrack,
+  Future<bool> _continuePodcast(JellyfinTrack currentTrack, int picks,
       {bool autoPlay = false}) async {
     final podcastService = PodcastService();
     final feedId = currentTrack.albumId.startsWith('podcast_')
@@ -2509,11 +2518,11 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       canPlay: (ep) => Playability.instance.canPlay(ep.toJellyfinTrack()),
     );
     if (next == null) return false;
-    await _appendTracksToQueue([next.toJellyfinTrack()], autoPlay: autoPlay);
-    return true;
+    return _appendTracksToQueue([next.toJellyfinTrack()], picks,
+        autoPlay: autoPlay);
   }
 
-  Future<bool> _continueMusic({bool autoPlay = false}) async {
+  Future<bool> _continueMusic(int picks, {bool autoPlay = false}) async {
     // Offline, only downloads can play: recommending anything else would
     // append hidden rows that are skipped, re-triggering continue.
     final libraryTracks = smartContinueCandidates(
@@ -2531,12 +2540,14 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     );
 
     if (newTracks.isEmpty) return false;
-    await _appendTracksToQueue(newTracks, autoPlay: autoPlay);
-    return true;
+    return _appendTracksToQueue(newTracks, picks, autoPlay: autoPlay);
   }
 
-  Future<void> _appendTracksToQueue(List<JellyfinTrack> newTracks,
+  /// Returns false, leaving the queue alone, if another queue was picked
+  /// since [picks] while the songs to append were being looked up.
+  Future<bool> _appendTracksToQueue(List<JellyfinTrack> newTracks, int picks,
       {bool autoPlay = false}) async {
+    if (picks != _queuePicks) return false;
     _queue.addAll(newTracks);
     _publishQueue();
 
@@ -2555,6 +2566,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       );
     }
 
+    if (picks != _queuePicks) return false;
     if (autoPlay) {
       final targetIndex = _currentIndex + 1 < _queue.length
           ? _currentIndex + 1
@@ -2572,7 +2584,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       }
 
       await _player.seek(Duration.zero, index: targetIndex);
+      if (picks != _queuePicks) return false;
       await _player.play();
     }
+    return true;
   }
 }

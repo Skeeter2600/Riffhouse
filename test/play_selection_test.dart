@@ -9,6 +9,9 @@ import 'package:just_audio_platform_interface/just_audio_platform_interface.dart
 import 'package:riffhouse/audio/audio_handler.dart';
 import 'package:riffhouse/database/app_database.dart';
 import 'package:riffhouse/models/jellyfin_models.dart';
+import 'package:riffhouse/offline/download_registry.dart';
+import 'package:riffhouse/offline/playability.dart';
+import 'package:riffhouse/offline/podcast_download_store.dart';
 import 'package:riffhouse/services/cache_service.dart';
 import 'package:riffhouse/services/jellyfin_service.dart';
 import 'package:riffhouse/services/playlist_service.dart';
@@ -226,10 +229,33 @@ List<JellyfinTrack> _songs(String prefix, int count) => [
         ),
     ];
 
+/// Takes [lookupTime] to find songs to continue with, like a slow server.
+class _SlowRecommendations extends PlaylistService {
+  _SlowRecommendations(AppDatabase db) : super(db, MusicService.signedOut());
+
+  Duration lookupTime = Duration.zero;
+  bool findsNothing = false;
+
+  @override
+  Future<List<JellyfinTrack>> getRecommendedTracksForPlaylist({
+    required List<JellyfinTrack> playlistTracks,
+    required List<JellyfinTrack> libraryTracks,
+    Set<String> excludedTrackIds = const {},
+    int count = 5,
+  }) async {
+    final after = playlistTracks.last.albumName;
+    final nothing = findsNothing;
+    await Future<void>.delayed(lookupTime);
+    if (nothing) return [];
+    return _songs('like-$after-', 2);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final databases = <AppDatabase>[];
   late _FakePlatform platform;
+  late _SlowRecommendations recommendations;
 
   Future<JellyfinAudioHandler> start({bool savedQueue = false}) async {
     _loadTime = const Duration(milliseconds: 80);
@@ -248,9 +274,14 @@ void main() {
       await db.saveServerConfig(ServerConfigsCompanion.insert(
           serverUrl: 'http://s', userId: 'u', username: 'u', accessToken: 't'));
     }
+    final cache = CacheService(db);
+    DownloadRegistry.instance = DownloadRegistry(db, cache);
+    PodcastDownloadStore.instance = PodcastDownloadStore(db, cache);
+    Playability.instance = buildPlayability(
+        serverReachable: () => true, internetAvailable: () => true);
     return JellyfinAudioHandler(
-      cacheService: CacheService(db),
-      playlistService: PlaylistService(db, MusicService.signedOut()),
+      cacheService: cache,
+      playlistService: recommendations = _SlowRecommendations(db),
     );
   }
 
@@ -312,6 +343,38 @@ void main() {
     expect(heard(), ['b0'], reason: 'must not wait for the abandoned album');
     await wait(3000);
     expect(heard(), ['b0']);
+  });
+
+  for (final gap in [0, 90, 99, 100, 101, 105, 150, 300]) {
+    test('an album picked $gap ms into a 100 ms look-up of what plays next '
+        'is not replaced by it', () async {
+      final handler = await start();
+      await wait(100);
+      recommendations.findsNothing = true;
+      unawaited(handler.playQueue(_songs('a', 1), 0));
+      await wait(500);
+      recommendations.findsNothing = false;
+      recommendations.lookupTime = const Duration(milliseconds: 100);
+      unawaited(handler.skipToNext());
+      await wait(gap);
+      unawaited(handler.playQueue(_songs('b', 3), 0).catchError((_) {}));
+      await wait(900);
+      expect(heard(), ['b0']);
+      expect(handler.mediaItem.value?.id, 'b0');
+      expect(handler.queue.value.map((m) => m.id), ['b0', 'b1', 'b2']);
+    });
+  }
+
+  test('a new queue looks up its own next songs', () async {
+    final handler = await start();
+    await wait(100);
+    recommendations.lookupTime = const Duration(milliseconds: 600);
+    unawaited(handler.playQueue(_songs('a', 1), 0));
+    await wait(300);
+    unawaited(handler.playQueue(_songs('b', 1), 0));
+    await wait(1500);
+    expect(handler.queue.value.map((m) => m.id),
+        ['b0', 'like-b-0', 'like-b-1']);
   });
 
   for (final gap in [0, 5, 10, 18, 20, 22, 25, 30, 40, 60]) {
