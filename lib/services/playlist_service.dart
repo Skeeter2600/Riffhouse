@@ -13,6 +13,7 @@ import '../offline/download_registry.dart';
 import '../offline/pending_change_sync.dart';
 import '../offline/playability.dart';
 import 'jellyfin_service.dart';
+import 'listening_taste.dart';
 import 'play_reporter.dart';
 import 'podcast_service.dart';
 import 'local_cover_store.dart';
@@ -65,6 +66,9 @@ class PlaylistService {
   ///   [rotationWindow])
   /// - 25% from **low** tracks (played before, but not heavy lately)
   /// - 50% from **unplayed** tracks (never played)
+  ///
+  /// Within each group, songs (or, for unplayed ones, artists) you play
+  /// together with what you play lately are likelier, skipped songs less so.
   Future<List<JellyfinTrack>> getSmartMix({
     List<String>? genreFilter,
     String? artistFilter,
@@ -117,9 +121,17 @@ class PlaylistService {
 
     // Shuffle each bucket independently.
     final rng = Random();
-    heavy.shuffle(rng);
-    low.shuffle(rng);
-    unplayed.shuffle(rng);
+    final taste = ListeningTaste.from(await db.getAllPlays(), allRecords);
+    final links = taste.linkCounts(recent.keys);
+    final artistLinks = _linksPerArtist(links, libraryTracks);
+    double weight(JellyfinTrack t) =>
+        (1 +
+            2 * linkStrength(links[t.id]) +
+            linkStrength(artistLinks[_mainArtist(t)])) *
+        (1 - 0.75 * taste.skipRate(t.id));
+    final heavyPicks = weightedShuffle(heavy, weight, rng);
+    final lowPicks = weightedShuffle(low, weight, rng);
+    final unplayedPicks = weightedShuffle(unplayed, weight, rng);
 
     // Calculate pick counts (floor to avoid exceeding [count]).
     final heavyCount = (count * 0.25).floor();
@@ -127,9 +139,9 @@ class PlaylistService {
     final unplayedCount = count - heavyCount - lowCount;
 
     final result = <JellyfinTrack>[
-      ...heavy.take(heavyCount),
-      ...low.take(lowCount),
-      ...unplayed.take(unplayedCount),
+      ...heavyPicks.take(heavyCount),
+      ...lowPicks.take(lowCount),
+      ...unplayedPicks.take(unplayedCount),
     ];
 
     // If we are short (some buckets were smaller than quota), pad with
@@ -145,6 +157,120 @@ class PlaylistService {
 
     // Final shuffle for variety.
     result.shuffle(rng);
+    return result;
+  }
+
+  static String _mainArtist(JellyfinTrack t) =>
+      (t.artists.firstOrNull ?? t.albumArtist).toLowerCase().trim();
+
+  /// Adds up [links] (per track id) for each artist in [tracks].
+  static Map<String, int> _linksPerArtist(
+      Map<String, int> links, Iterable<JellyfinTrack> tracks) {
+    final result = <String, int>{};
+    for (final t in tracks) {
+      final n = links[t.id];
+      if (n == null) continue;
+      result.update(_mainArtist(t), (v) => v + n, ifAbsent: () => n);
+    }
+    return result;
+  }
+
+  /// A radio for [artist]: a third their own songs, the rest by the artists
+  /// in the library most like them (shared genres, and songs you play
+  /// together), at most [maxPerSimilarArtist] each.
+  ///
+  /// Short of similar artists, more of their own songs fill in. Unrelated
+  /// songs never do, so it can hold fewer than [count].
+  Future<List<JellyfinTrack>> getArtistRadio({
+    required String artist,
+    required List<JellyfinTrack> libraryTracks,
+    int count = 30,
+    int maxPerSimilarArtist = 3,
+  }) async {
+    final name = artist.toLowerCase().trim();
+    bool isOwn(JellyfinTrack t) =>
+        t.albumArtist.toLowerCase().trim() == name ||
+        t.artists.any((a) => a.toLowerCase().trim() == name);
+
+    final own = <JellyfinTrack>[];
+    final others = <String, List<JellyfinTrack>>{};
+    for (final t in libraryTracks) {
+      if (isOwn(t)) {
+        own.add(t);
+      } else if (_mainArtist(t).isNotEmpty) {
+        (others[_mainArtist(t)] ??= []).add(t);
+      }
+    }
+    if (own.isEmpty) return [];
+
+    final rng = Random();
+    final taste = ListeningTaste.from(
+        await db.getAllPlays(), await db.getAllPlaybackRecords());
+    final links = taste.linkCounts(own.map((t) => t.id));
+    final artistLinks = _linksPerArtist(links, libraryTracks);
+    double weight(JellyfinTrack t) =>
+        (1 + 2 * linkStrength(links[t.id])) *
+        (1 - 0.75 * taste.skipRate(t.id));
+
+    // Share of an artist's songs in each genre.
+    Map<String, double> genresOf(List<JellyfinTrack> tracks) {
+      final result = <String, double>{};
+      for (final t in tracks) {
+        for (final g in t.genres.map((g) => g.toLowerCase().trim()).toSet()) {
+          if (g.isEmpty) continue;
+          result[g] = (result[g] ?? 0) + 1 / tracks.length;
+        }
+      }
+      return result;
+    }
+
+    final ownGenres = genresOf(own);
+    final genres = {for (final e in others.entries) e.key: genresOf(e.value)};
+    final artistsWith = <String, int>{};
+    for (final g in [ownGenres, ...genres.values].expand((m) => m.keys)) {
+      artistsWith[g] = (artistsWith[g] ?? 0) + 1;
+    }
+    // A genre few artists have says more than one nearly all of them have.
+    double rarity(String g) => log(1 + (others.length + 1) / artistsWith[g]!);
+    double dot(Map<String, double> a, Map<String, double> b) => a.entries.fold(
+        0, (sum, e) => sum + e.value * (b[e.key] ?? 0) * pow(rarity(e.key), 2));
+    double alike(Map<String, double> a, Map<String, double> b) {
+      final size = sqrt(dot(a, a) * dot(b, b));
+      return size == 0 ? 0 : dot(a, b) / size;
+    }
+
+    final scores = {
+      for (final a in others.keys)
+        a: alike(ownGenres, genres[a]!) + linkStrength(artistLinks[a]),
+    };
+    final closest = (scores.keys.where((a) => scores[a]! > 0).toList()
+          ..shuffle(rng) // Ties come in a different order each time.
+          ..sort((a, b) => scores[b]!.compareTo(scores[a]!)))
+        .take(20);
+
+    final similar = weightedShuffle(
+      [
+        for (final a in closest)
+          ...weightedShuffle(others[a]!, weight, rng).take(maxPerSimilarArtist),
+      ],
+      (t) => pow(scores[_mainArtist(t)]!, 2) * weight(t),
+      rng,
+    ).take(count - min(own.length, (count / 3).round())).toList();
+    final ownPicks =
+        weightedShuffle(own, weight, rng).take(count - similar.length).toList();
+
+    // Start with the artist and come back to them every third song, without
+    // two songs in a row by the same similar artist where possible.
+    final result = <JellyfinTrack>[];
+    while (ownPicks.isNotEmpty || similar.isNotEmpty) {
+      if (similar.isEmpty || (ownPicks.isNotEmpty && result.length % 3 == 0)) {
+        result.add(ownPicks.removeAt(0));
+      } else {
+        final last = result.isEmpty ? '' : _mainArtist(result.last);
+        final next = similar.indexWhere((t) => _mainArtist(t) != last);
+        result.add(similar.removeAt(max(0, next)));
+      }
+    }
     return result;
   }
 
@@ -907,14 +1033,22 @@ class PlaylistService {
     return picked;
   }
 
-  /// Records a skip event for [jellyfinId], incrementing skipCount.
-  Future<void> recordSkip(String jellyfinId) async {
-    await db.incrementSkipCount(jellyfinId);
+  /// Records that [jellyfinId] was skipped. If it had already [counted] as a
+  /// play, that play is marked; otherwise its skipCount goes up.
+  Future<void> recordSkip(String jellyfinId, {required bool counted}) async {
+    if (!counted) return db.incrementSkipCount(jellyfinId);
+    final play = await db.getLastPlay(jellyfinId);
+    if (play != null) {
+      await db.markPlaysSkipped([(jellyfinId, play.playedAt)]);
+    }
   }
 
   /// Returns recommended tracks for a playlist or track continuation based on its current tracks.
   /// Looks across the whole library for similar feel (primarily genre matching)
   /// and enforces artist diversity so it avoids continuing with the same artist.
+  ///
+  /// Songs you have played next to these get a boost, but at least 40% of the
+  /// picks are songs without that link, so new ones keep turning up.
   Future<List<JellyfinTrack>> getRecommendedTracksForPlaylist({
     required List<JellyfinTrack> playlistTracks,
     required List<JellyfinTrack> libraryTracks,
@@ -949,6 +1083,13 @@ class PlaylistService {
       return shuffled.take(count).toList();
     }
 
+    final taste = ListeningTaste.from(
+        await db.getAllPlays(), await db.getAllPlaybackRecords());
+    final seedLinks = taste.linkCounts([playlistTracks.last.id]);
+    final playlistLinks = taste.linkCounts(playlistTrackIds);
+    final artistLinks =
+        _linksPerArtist(playlistLinks, [...playlistTracks, ...libraryTracks]);
+
     final scored = <({JellyfinTrack track, double score})>[];
 
     for (final track in candidates) {
@@ -976,6 +1117,13 @@ class PlaylistService {
         }
       }
 
+      // Played next to the seed track or others here, up to as strong as the
+      // matching genre; a little for other songs by artists played with them.
+      score += max(6 * linkStrength(seedLinks[track.id]),
+          3 * linkStrength(playlistLinks[track.id]));
+      score += linkStrength(artistLinks[_mainArtist(track)]);
+      score -= 4 * taste.skipRate(track.id);
+
       // Add random jitter (0.0 to 2.5) to explore the whole library with varied discoveries
       score += rng.nextDouble() * 2.5;
 
@@ -987,11 +1135,16 @@ class PlaylistService {
     // Enforce artist diversity: maximum 1 song per artist in the 5 recommendations
     final result = <JellyfinTrack>[];
     final selectedArtists = <String>{};
+    bool isLinked(JellyfinTrack t) => playlistLinks.containsKey(t.id);
+    final maxLinked = count - (count * 0.4).ceil();
 
     for (final item in scored) {
-      final primaryArtist = (item.track.artists.firstOrNull ?? item.track.albumArtist).toLowerCase().trim();
+      final primaryArtist = _mainArtist(item.track);
       if (primaryArtist.isNotEmpty && selectedArtists.contains(primaryArtist)) {
         continue; // Skip duplicate artist in this continuation batch
+      }
+      if (isLinked(item.track) && result.where(isLinked).length >= maxLinked) {
+        continue;
       }
       result.add(item.track);
       if (primaryArtist.isNotEmpty) {
@@ -1000,10 +1153,14 @@ class PlaylistService {
       if (result.length >= count) break;
     }
 
-    // If diversity filter left us with fewer than count, fill with remaining scored tracks
+    // If the filters left us with fewer than count, fill with remaining
+    // scored tracks, ones without a link first.
     if (result.length < count) {
       final pickedIds = result.map((t) => t.id).toSet();
-      for (final item in scored) {
+      for (final item in [
+        ...scored.where((s) => !isLinked(s.track)),
+        ...scored.where((s) => isLinked(s.track)),
+      ]) {
         if (!pickedIds.contains(item.track.id)) {
           result.add(item.track);
           if (result.length >= count) break;

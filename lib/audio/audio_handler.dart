@@ -281,7 +281,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         _logTrackChange(index);
         _activeTrackId = trackId;
         _currentIndex = index;
-        _currentTrackCountedAsListen = false;
+        _setCounted(false);
 
         // If we advanced beyond the original album/playlist/search, clear source so UI shows "Now Playing"
         if (_originalSourceLength != null && index >= _originalSourceLength!) {
@@ -371,7 +371,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
             unawaited(podcastService.markFinished(guid));
             unawaited(PodcastPositions.clear(guid));
           } else if (!_currentTrackCountedAsListen) {
-            _currentTrackCountedAsListen = true;
+            _setCounted(true);
             unawaited(_playlistService.recordPlay(currentTrack.jellyfinId));
           }
         }
@@ -388,28 +388,20 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       _maybeCrossfade(pos);
 
       // Check listen threshold for music tracks:
-      // Counted if listened to by at least half (or 30 seconds, whichever is longer).
+      // Only while playing, and not while a newly picked queue is loading:
+      // the position is still that of the old song then.
       if (!_currentTrackCountedAsListen &&
+          _player.playing &&
+          _pendingIndex == null &&
           _queue.isNotEmpty &&
           _currentIndex < _queue.length) {
         final currentTrack = _queue[_currentIndex];
         if (!currentTrack.id.startsWith('podcast_')) {
           final totalDuration = _player.duration ?? currentTrack.duration;
-          if (totalDuration > Duration.zero) {
-            Duration threshold;
-            if (totalDuration <= const Duration(seconds: 30)) {
-              threshold = Duration(milliseconds: totalDuration.inMilliseconds ~/ 2);
-            } else {
-              final half = Duration(milliseconds: totalDuration.inMilliseconds ~/ 2);
-              threshold = half > const Duration(seconds: 30)
-                  ? half
-                  : const Duration(seconds: 30);
-            }
-
-            if (pos >= threshold) {
-              _currentTrackCountedAsListen = true;
-              unawaited(_playlistService.recordPlay(currentTrack.jellyfinId));
-            }
+          if (totalDuration > Duration.zero &&
+              pos >= listenMark(totalDuration)) {
+            _setCounted(true);
+            unawaited(_playlistService.recordPlay(currentTrack.jellyfinId));
           }
         }
       }
@@ -523,7 +515,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
     _originalSourceLength = _sourceOrder.length;
     _activeTrackId = null;
-    _currentTrackCountedAsListen = false;
+    _setCounted(false);
     _currentSourceType = fromType ?? 'track';
     _currentSourceId = fromId ?? track.id;
     _currentSourceTitle = fromTitle ?? track.title;
@@ -589,7 +581,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
     _originalSourceLength = tracks.length;
     _activeTrackId = null;
-    _currentTrackCountedAsListen = false;
+    _setCounted(false);
     _currentSourceType = fromType ?? 'queue';
     _currentSourceId = fromId;
     _currentSourceTitle = fromTitle;
@@ -682,12 +674,34 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         await seek(target < duration ? target : duration);
       }
     } else {
+      _recordSkip();
       if (!_player.hasNext || _currentIndex >= _queue.length - 1) {
         await _handleSmartContinue(autoPlay: true);
       } else {
         await _player.seekToNext();
       }
     }
+  }
+
+  /// Kept across restarts: the saved position can be a few seconds old, so
+  /// it cannot tell whether the song had counted.
+  static const _countedPrefKey = 'playback_counted';
+
+  void _setCounted(bool counted) {
+    _currentTrackCountedAsListen = counted;
+    unawaited(SharedPreferences.getInstance()
+        .then((prefs) => prefs.setBool(_countedPrefKey, counted)));
+  }
+
+  /// Notes that the user skipped the current song.
+  void _recordSkip() {
+    if (_currentIndex >= _queue.length ||
+        _pendingIndex != null ||
+        _player.processingState == ProcessingState.completed) {
+      return;
+    }
+    unawaited(_playlistService.recordSkip(_queue[_currentIndex].id,
+        counted: _currentTrackCountedAsListen));
   }
 
   @override
@@ -2082,6 +2096,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// Publishes the queue to the media session: only items that can play
   /// right now (offline, the rest are hidden, not removed).
   void _publishQueue() {
+    _cacheService.queuedIds = {for (final t in _queue) t.id};
     final entries =
         playableQueueEntries(_queue, Playability.instance.canPlay);
     _publishedQueueIndexes = [for (final e in entries) e.key];
@@ -2370,6 +2385,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
       final index = prefs.getInt('playback_queue_index') ?? 0;
       final positionMs = prefs.getInt('playback_position_ms') ?? 0;
+      final counted = prefs.getBool(_countedPrefKey) ?? false;
       final shuffleModeInt = prefs.getInt('playback_shuffle_mode') ?? 0;
       final repeatModeInt = prefs.getInt('playback_repeat_mode') ?? 0;
 
@@ -2430,6 +2446,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       // Becoming the current track saved it as starting from the beginning.
       await _savePlaybackPositionImmediately(Duration(milliseconds: positionMs),
           podcast: false);
+      _setCounted(counted);
 
       // Emit initial playbackState (including repeat/shuffle) so UI is updated
       _emitPlaybackState();

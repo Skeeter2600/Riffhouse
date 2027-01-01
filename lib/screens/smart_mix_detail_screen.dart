@@ -16,6 +16,8 @@ class SmartMixDetailScreen extends ConsumerWidget {
   const SmartMixDetailScreen({super.key, required this.mixType});
 
   String _getTitle() {
+    final artist = artistOfRadio(mixType);
+    if (artist != null) return '$artist Radio';
     if (mixType.startsWith('genre_')) {
       final genre = Uri.decodeComponent(mixType.substring('genre_'.length));
       return '$genre Mix';
@@ -28,6 +30,8 @@ class SmartMixDetailScreen extends ConsumerWidget {
   }
 
   String _getSubtitle() {
+    final artist = artistOfRadio(mixType);
+    if (artist != null) return 'Songs by $artist and similar artists';
     if (mixType.startsWith('genre_')) {
       final genre = Uri.decodeComponent(mixType.substring('genre_'.length));
       return 'Daily mix of your favorite $genre tracks';
@@ -62,6 +66,7 @@ class SmartMixDetailScreen extends ConsumerWidget {
   }
 
   IconData _getIcon() {
+    if (artistOfRadio(mixType) != null) return Icons.radio_rounded;
     if (mixType.startsWith('genre_')) return Icons.music_note_rounded;
     if (mixType == 'daily') return Icons.auto_awesome;
     if (mixType == 'heavy') return Icons.replay_rounded;

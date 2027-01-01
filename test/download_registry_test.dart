@@ -181,11 +181,13 @@ void main() {
     expect(AppImageCache.keyFor('http://h/a?api_key=t'), 'http://h/a');
   });
 
-  test('prune keeps podcast downloads', () async {
+  test('prune keeps podcast downloads and songs about to play', () async {
     await setUp0({});
     await registry.setSets(playlists: {'p1'});
     await cacheFile('podcast_g1');
     await cacheFile('streamed');
+    await cacheFile('queued');
+    cache.queuedIds = {'queued'};
     DownloadRegistry.instance = registry;
     ConnectivityMonitor.instance = _monitor(reachable: true);
     final container = ProviderContainer(overrides: [
@@ -198,6 +200,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     await notifier.pruneUnpinnedTracks();
     expect(cache.isTrackCachedSync('podcast_g1'), isTrue);
+    expect(cache.isTrackCachedSync('queued'), isTrue);
     expect(cache.isTrackCachedSync('streamed'), isFalse);
     expect(registry.playlistTrackIds('p1'), isEmpty);
     expect(registry.playlistName('p1'), isNotNull);

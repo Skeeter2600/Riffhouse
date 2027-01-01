@@ -100,6 +100,11 @@ class BackupService {
         for (final p in plays)
           [p.jellyfinId, p.playedAt.millisecondsSinceEpoch],
       ],
+      // Separate, because older versions reject longer entries in 'plays'.
+      'skippedPlays': [
+        for (final p in plays)
+          if (p.skipped) [p.jellyfinId, p.playedAt.millisecondsSinceEpoch],
+      ],
       'localPlaylists': [
         for (final p in playlists)
           {
@@ -177,18 +182,21 @@ class BackupService {
     });
 
     // Listens merge too: ones already logged are skipped.
-    await db.addPlays([
-      for (final entry in (decoded['plays'] as List? ?? const []))
-        if (entry is List &&
-            entry.length == 2 &&
-            entry[0] is String &&
-            (entry[0] as String).isNotEmpty &&
-            entry[1] is int)
-          (
-            entry[0] as String,
-            DateTime.fromMillisecondsSinceEpoch(entry[1] as int)
-          ),
-    ]);
+    final backup = decoded;
+    List<(String, DateTime)> listens(String key) => [
+          for (final entry in (backup[key] as List? ?? const []))
+            if (entry is List &&
+                entry.length == 2 &&
+                entry[0] is String &&
+                (entry[0] as String).isNotEmpty &&
+                entry[1] is int)
+              (
+                entry[0] as String,
+                DateTime.fromMillisecondsSinceEpoch(entry[1] as int)
+              ),
+        ];
+    await db.addPlays(listens('plays'));
+    await db.markPlaysSkipped(listens('skippedPlays'));
 
     final playlists = (decoded['localPlaylists'] as List? ?? const [])
         .whereType<Map>()

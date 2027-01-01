@@ -88,10 +88,15 @@ class _ShellScaffoldState extends ConsumerState<_ShellScaffold> {
                 ),
               ),
             Expanded(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: offline,
-                child: widget.navigationShell,
+              // The Builder's context has the keyboard already taken off by this
+              // Scaffold; with the outer one the tab would make room for it
+              // again and hide its content while typing.
+              child: Builder(
+                builder: (context) => MediaQuery.removePadding(
+                  context: context,
+                  removeTop: offline,
+                  child: widget.navigationShell,
+                ),
               ),
             ),
           ],

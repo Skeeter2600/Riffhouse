@@ -80,6 +80,7 @@ Done! Your playlists, artists, and albums sync automatically.
 
 ### Discovery & Organization
 - 🎼 **Smart Mixes** — Daily Mixes, Heavy Rotation, and Undiscovered Tracks based on your listening habits
+- 📻 **Artist Radio** — 30 songs by any artist in your library and the artists most like them, tuned by what you play together
 - 🎙️ **Integrated Podcasts** — Add RSS feeds alongside your music library in a unified player
 - 📊 **Queue Management** — Full reorderable queue with persistent controls
 

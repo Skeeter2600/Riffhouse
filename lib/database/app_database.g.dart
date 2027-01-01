@@ -2803,8 +2803,18 @@ class $PlaysTable extends Plays with TableInfo<$PlaysTable, Play> {
   late final GeneratedColumn<DateTime> playedAt = GeneratedColumn<DateTime>(
       'played_at', aliasedName, false,
       type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _skippedMeta =
+      const VerificationMeta('skipped');
   @override
-  List<GeneratedColumn> get $columns => [id, jellyfinId, playedAt];
+  late final GeneratedColumn<bool> skipped = GeneratedColumn<bool>(
+      'skipped', aliasedName, false,
+      type: DriftSqlType.bool,
+      requiredDuringInsert: false,
+      defaultConstraints:
+          GeneratedColumn.constraintIsAlways('CHECK ("skipped" IN (0, 1))'),
+      defaultValue: const Constant(false));
+  @override
+  List<GeneratedColumn> get $columns => [id, jellyfinId, playedAt, skipped];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -2832,6 +2842,10 @@ class $PlaysTable extends Plays with TableInfo<$PlaysTable, Play> {
     } else if (isInserting) {
       context.missing(_playedAtMeta);
     }
+    if (data.containsKey('skipped')) {
+      context.handle(_skippedMeta,
+          skipped.isAcceptableOrUnknown(data['skipped']!, _skippedMeta));
+    }
     return context;
   }
 
@@ -2851,6 +2865,8 @@ class $PlaysTable extends Plays with TableInfo<$PlaysTable, Play> {
           .read(DriftSqlType.string, data['${effectivePrefix}jellyfin_id'])!,
       playedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}played_at'])!,
+      skipped: attachedDatabase.typeMapping
+          .read(DriftSqlType.bool, data['${effectivePrefix}skipped'])!,
     );
   }
 
@@ -2864,14 +2880,21 @@ class Play extends DataClass implements Insertable<Play> {
   final int id;
   final String jellyfinId;
   final DateTime playedAt;
+
+  /// Played long enough to count, then skipped before the end.
+  final bool skipped;
   const Play(
-      {required this.id, required this.jellyfinId, required this.playedAt});
+      {required this.id,
+      required this.jellyfinId,
+      required this.playedAt,
+      required this.skipped});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
     map['id'] = Variable<int>(id);
     map['jellyfin_id'] = Variable<String>(jellyfinId);
     map['played_at'] = Variable<DateTime>(playedAt);
+    map['skipped'] = Variable<bool>(skipped);
     return map;
   }
 
@@ -2880,6 +2903,7 @@ class Play extends DataClass implements Insertable<Play> {
       id: Value(id),
       jellyfinId: Value(jellyfinId),
       playedAt: Value(playedAt),
+      skipped: Value(skipped),
     );
   }
 
@@ -2890,6 +2914,7 @@ class Play extends DataClass implements Insertable<Play> {
       id: serializer.fromJson<int>(json['id']),
       jellyfinId: serializer.fromJson<String>(json['jellyfinId']),
       playedAt: serializer.fromJson<DateTime>(json['playedAt']),
+      skipped: serializer.fromJson<bool>(json['skipped']),
     );
   }
   @override
@@ -2899,13 +2924,17 @@ class Play extends DataClass implements Insertable<Play> {
       'id': serializer.toJson<int>(id),
       'jellyfinId': serializer.toJson<String>(jellyfinId),
       'playedAt': serializer.toJson<DateTime>(playedAt),
+      'skipped': serializer.toJson<bool>(skipped),
     };
   }
 
-  Play copyWith({int? id, String? jellyfinId, DateTime? playedAt}) => Play(
+  Play copyWith(
+          {int? id, String? jellyfinId, DateTime? playedAt, bool? skipped}) =>
+      Play(
         id: id ?? this.id,
         jellyfinId: jellyfinId ?? this.jellyfinId,
         playedAt: playedAt ?? this.playedAt,
+        skipped: skipped ?? this.skipped,
       );
   Play copyWithCompanion(PlaysCompanion data) {
     return Play(
@@ -2913,6 +2942,7 @@ class Play extends DataClass implements Insertable<Play> {
       jellyfinId:
           data.jellyfinId.present ? data.jellyfinId.value : this.jellyfinId,
       playedAt: data.playedAt.present ? data.playedAt.value : this.playedAt,
+      skipped: data.skipped.present ? data.skipped.value : this.skipped,
     );
   }
 
@@ -2921,55 +2951,66 @@ class Play extends DataClass implements Insertable<Play> {
     return (StringBuffer('Play(')
           ..write('id: $id, ')
           ..write('jellyfinId: $jellyfinId, ')
-          ..write('playedAt: $playedAt')
+          ..write('playedAt: $playedAt, ')
+          ..write('skipped: $skipped')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, jellyfinId, playedAt);
+  int get hashCode => Object.hash(id, jellyfinId, playedAt, skipped);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is Play &&
           other.id == this.id &&
           other.jellyfinId == this.jellyfinId &&
-          other.playedAt == this.playedAt);
+          other.playedAt == this.playedAt &&
+          other.skipped == this.skipped);
 }
 
 class PlaysCompanion extends UpdateCompanion<Play> {
   final Value<int> id;
   final Value<String> jellyfinId;
   final Value<DateTime> playedAt;
+  final Value<bool> skipped;
   const PlaysCompanion({
     this.id = const Value.absent(),
     this.jellyfinId = const Value.absent(),
     this.playedAt = const Value.absent(),
+    this.skipped = const Value.absent(),
   });
   PlaysCompanion.insert({
     this.id = const Value.absent(),
     required String jellyfinId,
     required DateTime playedAt,
+    this.skipped = const Value.absent(),
   })  : jellyfinId = Value(jellyfinId),
         playedAt = Value(playedAt);
   static Insertable<Play> custom({
     Expression<int>? id,
     Expression<String>? jellyfinId,
     Expression<DateTime>? playedAt,
+    Expression<bool>? skipped,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (jellyfinId != null) 'jellyfin_id': jellyfinId,
       if (playedAt != null) 'played_at': playedAt,
+      if (skipped != null) 'skipped': skipped,
     });
   }
 
   PlaysCompanion copyWith(
-      {Value<int>? id, Value<String>? jellyfinId, Value<DateTime>? playedAt}) {
+      {Value<int>? id,
+      Value<String>? jellyfinId,
+      Value<DateTime>? playedAt,
+      Value<bool>? skipped}) {
     return PlaysCompanion(
       id: id ?? this.id,
       jellyfinId: jellyfinId ?? this.jellyfinId,
       playedAt: playedAt ?? this.playedAt,
+      skipped: skipped ?? this.skipped,
     );
   }
 
@@ -2985,6 +3026,9 @@ class PlaysCompanion extends UpdateCompanion<Play> {
     if (playedAt.present) {
       map['played_at'] = Variable<DateTime>(playedAt.value);
     }
+    if (skipped.present) {
+      map['skipped'] = Variable<bool>(skipped.value);
+    }
     return map;
   }
 
@@ -2993,7 +3037,8 @@ class PlaysCompanion extends UpdateCompanion<Play> {
     return (StringBuffer('PlaysCompanion(')
           ..write('id: $id, ')
           ..write('jellyfinId: $jellyfinId, ')
-          ..write('playedAt: $playedAt')
+          ..write('playedAt: $playedAt, ')
+          ..write('skipped: $skipped')
           ..write(')'))
         .toString();
   }
@@ -4432,11 +4477,13 @@ typedef $$PlaysTableCreateCompanionBuilder = PlaysCompanion Function({
   Value<int> id,
   required String jellyfinId,
   required DateTime playedAt,
+  Value<bool> skipped,
 });
 typedef $$PlaysTableUpdateCompanionBuilder = PlaysCompanion Function({
   Value<int> id,
   Value<String> jellyfinId,
   Value<DateTime> playedAt,
+  Value<bool> skipped,
 });
 
 class $$PlaysTableFilterComposer extends Composer<_$AppDatabase, $PlaysTable> {
@@ -4455,6 +4502,9 @@ class $$PlaysTableFilterComposer extends Composer<_$AppDatabase, $PlaysTable> {
 
   ColumnFilters<DateTime> get playedAt => $composableBuilder(
       column: $table.playedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<bool> get skipped => $composableBuilder(
+      column: $table.skipped, builder: (column) => ColumnFilters(column));
 }
 
 class $$PlaysTableOrderingComposer
@@ -4474,6 +4524,9 @@ class $$PlaysTableOrderingComposer
 
   ColumnOrderings<DateTime> get playedAt => $composableBuilder(
       column: $table.playedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<bool> get skipped => $composableBuilder(
+      column: $table.skipped, builder: (column) => ColumnOrderings(column));
 }
 
 class $$PlaysTableAnnotationComposer
@@ -4493,6 +4546,9 @@ class $$PlaysTableAnnotationComposer
 
   GeneratedColumn<DateTime> get playedAt =>
       $composableBuilder(column: $table.playedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get skipped =>
+      $composableBuilder(column: $table.skipped, builder: (column) => column);
 }
 
 class $$PlaysTableTableManager extends RootTableManager<
@@ -4521,21 +4577,25 @@ class $$PlaysTableTableManager extends RootTableManager<
             Value<int> id = const Value.absent(),
             Value<String> jellyfinId = const Value.absent(),
             Value<DateTime> playedAt = const Value.absent(),
+            Value<bool> skipped = const Value.absent(),
           }) =>
               PlaysCompanion(
             id: id,
             jellyfinId: jellyfinId,
             playedAt: playedAt,
+            skipped: skipped,
           ),
           createCompanionCallback: ({
             Value<int> id = const Value.absent(),
             required String jellyfinId,
             required DateTime playedAt,
+            Value<bool> skipped = const Value.absent(),
           }) =>
               PlaysCompanion.insert(
             id: id,
             jellyfinId: jellyfinId,
             playedAt: playedAt,
+            skipped: skipped,
           ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))

@@ -610,6 +610,7 @@ class DownloadNotifier extends Notifier<DownloadState> {
     for (final cached in allCached) {
       if (!cached.jellyfinId.startsWith('podcast_') &&
           !pinnedTrackIds.contains(cached.jellyfinId) &&
+          !cacheService.queuedIds.contains(cached.jellyfinId) &&
           !_jobs.containsKey(cached.jellyfinId)) {
         await cacheService.deleteCachedTrack(cached.jellyfinId);
         prunedCount++;
