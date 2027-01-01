@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +10,8 @@ import '../models/jellyfin_models.dart';
 import '../models/podcast_episode.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
+import '../widgets/episode_result_tile.dart';
 import '../providers/podcast_provider.dart';
 import '../audio/queue_notifier.dart';
 import '../theme/app_theme.dart';
@@ -43,6 +46,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   List<JellyfinAlbum> _matchedAlbums = [];
   List<JellyfinArtist> _matchedArtists = [];
   List<String> _matchedGenres = [];
+  List<PodcastEpisode> _matchedEpisodes = [];
 
   String _greeting() {
     final hour = DateTime.now().hour;
@@ -79,6 +83,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _matchedAlbums = [];
         _matchedArtists = [];
         _matchedGenres = [];
+        _matchedEpisodes = [];
       });
       return;
     }
@@ -98,26 +103,44 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           .take(10)
           .toList();
 
-      // Collect unique genres from the local track library
-      final allTracks = ref.read(tracksProvider).valueOrNull ?? [];
-      final genreSet = <String>{};
-      for (final t in allTracks) {
-        for (final g in t.genres) {
-          final clean = g.trim();
-          if (clean.isNotEmpty) genreSet.add(clean);
+      final isOffline = ref.read(offlineStatusProvider).offline;
+      final offlineResult = isOffline
+          ? await ref.read(offlineSearchProvider(query).future)
+          : null;
+
+      // Collect unique genres from the local track library (offline: only
+      // the downloaded tracks, via the shared offline search).
+      List<String> filteredGenres;
+      if (offlineResult != null) {
+        filteredGenres = offlineResult.genres.take(3).toList();
+      } else {
+        final allTracks = ref.read(tracksProvider).valueOrNull ?? [];
+        final genreSet = <String>{};
+        for (final t in allTracks) {
+          for (final g in t.genres) {
+            final clean = g.trim();
+            if (clean.isNotEmpty) genreSet.add(clean);
+          }
         }
+        filteredGenres = genreSet
+            .where((g) => g.toLowerCase().contains(qLower))
+            .take(3)
+            .toList()
+          ..sort();
       }
-      final filteredGenres = genreSet
-          .where((g) => g.toLowerCase().contains(qLower))
-          .take(3)
-          .toList()
-        ..sort();
 
       List<JellyfinTrack> tracks = [];
       List<JellyfinAlbum> albums = [];
       List<JellyfinArtist> artists = [];
+      List<PodcastEpisode> episodes = [];
 
-      if (service != null) {
+      if (offlineResult != null) {
+        final r = offlineResult;
+        tracks = r.tracks.take(10).toList();
+        albums = r.albums.take(10).toList();
+        artists = r.artists.take(10).toList();
+        episodes = r.episodes.take(10).toList();
+      } else if (service != null) {
         final results = await Future.wait([
           service.searchTracks(query),
           service.searchAlbums(query),
@@ -136,6 +159,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           _matchedAlbums = albums;
           _matchedArtists = artists;
           _matchedGenres = filteredGenres;
+          _matchedEpisodes = episodes;
         });
       }
     } catch (_) {
@@ -149,6 +173,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider);
     final albumsAsync = ref.watch(homeAlbumsProvider);
+    final offline = ref.watch(offlineStatusProvider).offline;
 
     final isSearching = _searchQuery.trim().isNotEmpty || _searchFocusNode.hasFocus;
 
@@ -166,6 +191,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             _matchedAlbums = [];
             _matchedArtists = [];
             _matchedGenres = [];
+            _matchedEpisodes = [];
           });
           _searchFocusNode.unfocus();
         }
@@ -250,7 +276,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             if (_searchQuery.trim().isNotEmpty)
               ..._buildSearchSlivers()
             else
-              ..._buildLibrarySlivers(context, albumsAsync),
+              ..._buildLibrarySlivers(context, albumsAsync, offline),
           ],
         ),
         ),
@@ -283,7 +309,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         _matchedPlaylists.isNotEmpty ||
         _matchedTracks.isNotEmpty ||
         _matchedAlbums.isNotEmpty ||
-        _matchedArtists.isNotEmpty;
+        _matchedArtists.isNotEmpty ||
+        _matchedEpisodes.isNotEmpty;
 
     if (!hasResults) {
       return [
@@ -376,12 +403,26 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       ));
     }
 
+    // 5. Episodes (offline search only)
+    if (_matchedEpisodes.isNotEmpty) {
+      slivers.add(SliverToBoxAdapter(
+        child: _sectionHeader(context, 'Episodes (${_matchedEpisodes.length})'),
+      ));
+      slivers.add(SliverList(
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => EpisodeResultTile(episode: _matchedEpisodes[i]),
+          childCount: _matchedEpisodes.length,
+        ),
+      ));
+    }
+
     slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 100)));
     return slivers;
   }
 
   List<Widget> _buildLibrarySlivers(
-      BuildContext context, AsyncValue<List<JellyfinAlbum>> albumsAsync) {
+      BuildContext context, AsyncValue<List<JellyfinAlbum>> albumsAsync,
+      bool offline) {
     return [
       // â”€â”€ Smart Mixes â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       SliverToBoxAdapter(
@@ -453,6 +494,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 8)),
 
           // â”€â”€ Albums â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+          if (!offline) ...[
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -481,8 +523,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (_, i) => _shimmerCard(),
                   childCount: 6,
                 ),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridColumns(context),
                   childAspectRatio: 0.75,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
@@ -503,8 +545,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   (_, i) => AlbumCard(album: albums[i]),
                   childCount: albums.take(20).length,
                 ),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: gridColumns(context),
                   childAspectRatio: 0.75,
                   mainAxisSpacing: 16,
                   crossAxisSpacing: 16,
@@ -512,6 +554,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
             ),
           ),
+          ],
 
           const SliverToBoxAdapter(child: SizedBox(height: 80)),
     ];

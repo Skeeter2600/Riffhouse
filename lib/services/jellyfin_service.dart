@@ -99,8 +99,16 @@ class JellyfinService extends MusicService {
   /// MediaBrowser authorization header value.
   String get _authHeader => _authorization(accessToken);
 
+  /// Jellyfin 10.11+ ignores `X-Emby-Authorization` unless legacy auth is
+  /// switched on, so it gets the standard header; Emby keeps its own.
+  static String _authHeaderName(ServerType type) =>
+      type == ServerType.emby ? 'X-Emby-Authorization' : 'Authorization';
+
+  /// Same split for tokens in URLs: Jellyfin's `ApiKey`, Emby's `api_key`.
+  String get _tokenParam => type == ServerType.emby ? 'api_key' : 'ApiKey';
+
   Map<String, String> get _headers => {
-        'X-Emby-Authorization': _authHeader,
+        _authHeaderName(type): _authHeader,
       };
 
   // ---------------------------------------------------------------------------
@@ -124,7 +132,7 @@ class JellyfinService extends MusicService {
         headers: {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
-          'X-Emby-Authorization': _authorization(),
+          _authHeaderName(type): _authorization(),
         },
       ),
     );
@@ -162,6 +170,27 @@ class JellyfinService extends MusicService {
   /// Checks the stored access token with a cheap request. Only an explicit
   /// rejection counts as [SessionStatus.unauthorized]; being offline must
   /// never sign the user out.
+  @override
+  Future<bool> isReachable() async {
+    try {
+      final response = await _dio
+          .get(
+            'System/Info/Public',
+            options: Options(
+              receiveTimeout: const Duration(seconds: 5),
+              extra: const {OfflineCacheInterceptor.skip: true},
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      final data = response.data;
+      return response.statusCode == 200 &&
+          data is Map &&
+          '${data['Id'] ?? ''}'.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<SessionStatus> checkSession() async {
     try {
@@ -500,7 +529,9 @@ class JellyfinService extends MusicService {
           'UserId': userId,
           'Fields': 'Artists,AlbumArtist,Genres,MediaSources,AlbumId,ImageTags',
         },
-        options: Options(headers: _headers),
+        // Callers that need the server's answer (pruning) must never get
+        // a cached one.
+        options: throwOnError ? _liveOptions : Options(headers: _headers),
       );
 
       final items = (response.data?['Items'] as List?) ?? [];
@@ -724,6 +755,43 @@ class JellyfinService extends MusicService {
     }
   }
 
+  @override
+  Future<bool?> playlistExists(String playlistId) async {
+    try {
+      // The same endpoint getPlaylistTracks uses, so only a real "not
+      // found" (404) can read as gone.
+      final response = await _dio.get(
+        'Playlists/$playlistId/Items',
+        queryParameters: {'UserId': userId, 'Limit': 1},
+        options: _liveOptions,
+      );
+      return response.statusCode == 200 ? true : null;
+    } on DioException catch (e) {
+      return e.response?.statusCode == 404 ? false : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<List<String>?> livePlaylistTrackIds(String playlistId) async {
+    try {
+      final response = await _dio.get(
+        'Playlists/$playlistId/Items',
+        queryParameters: {'UserId': userId},
+        options: _liveOptions,
+      );
+      final items = response.data?['Items'];
+      if (response.statusCode != 200 || items is! List) return null;
+      return [
+        for (final i in items)
+          if (i is Map && i['Id'] != null) '${i['Id']}',
+      ];
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Adds a track to an existing playlist on the server.
   @override
   Future<bool> addTrackToPlaylist(String playlistId, String trackId) async {
@@ -807,7 +875,7 @@ class JellyfinService extends MusicService {
   /// Returns the streaming URL for a given track ID.
   @override
   String getStreamUrl(String trackId) =>
-      '$_root/Audio/$trackId/stream?static=true&api_key=$accessToken';
+      '$_root/Audio/$trackId/stream?static=true&$_tokenParam=$accessToken';
 
   /// Returns the primary image URL for an item (includes api_key for unauthenticated fetchers like Android Auto).
   @override

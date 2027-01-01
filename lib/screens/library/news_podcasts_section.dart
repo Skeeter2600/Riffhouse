@@ -9,15 +9,17 @@ class _NewsPodcastsSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Without internet nothing streams, so the row shows downloaded episodes
+    // (recentEpisodesProvider does that) and is hidden when there are none.
     final episodesAsync = ref.watch(recentEpisodesProvider);
-    final listenedSet = ref.watch(listenedEpisodesProvider);
-    final queueState = ref.watch(queueNotifierProvider);
 
     return episodesAsync.when(
       loading: () => const SizedBox.shrink(),
       error: (_, __) => const SizedBox.shrink(),
       data: (episodes) {
         if (episodes.isEmpty) return const SizedBox.shrink();
+        final listenedSet = ref.watch(listenedEpisodesProvider);
+        final queueState = ref.watch(queueNotifierProvider);
 
         // Limit to 5 episodes for the home screen
         final displayEpisodes = episodes.take(5).toList();
@@ -144,6 +146,8 @@ class _PodcastHomeCard extends StatelessWidget {
             // Background artwork
             CachedNetworkImage(
               imageUrl: episode.imageUrl,
+              cacheManager: AppImageCache.manager,
+              cacheKey: AppImageCache.keyFor(episode.imageUrl),
               fit: BoxFit.cover,
               placeholder: (_, __) => Container(color: AppColors.surfaceVariant),
               errorWidget: (_, __, ___) => Container(
@@ -217,14 +221,19 @@ class _PodcastHomeCard extends StatelessWidget {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Row(
+                          Flexible(
+                            child: Row(
                             children: [
-                              Text(
-                                formatRelativeDate(episode.pubDate, shortWeekday: true),
-                                style: TextStyle(
-                                  color: Colors.white.withValues(alpha: 0.7),
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
+                              Flexible(
+                                child: Text(
+                                  formatRelativeDate(episode.pubDate, shortWeekday: true),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.7),
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
                               Text(
@@ -235,6 +244,7 @@ class _PodcastHomeCard extends StatelessWidget {
                                 ),
                               ),
                             ],
+                          ),
                           ),
                           Container(
                             decoration: BoxDecoration(

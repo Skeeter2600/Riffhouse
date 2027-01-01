@@ -14,6 +14,7 @@ class AppColors {
   static const Color primaryDark = Color(0xFF7C3AED);
   static const Color secondary = Color(0xFF06B6D4);
   static const Color accent = Color(0xFFEC4899);
+  static const Color warning = Color(0xFFF59E0B);
 
   // Text colors
   static const Color textPrimary = Color(0xFFF1F5F9);

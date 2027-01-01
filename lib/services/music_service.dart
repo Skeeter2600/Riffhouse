@@ -91,6 +91,10 @@ abstract class MusicService {
   /// never sign the user out.
   Future<SessionStatus> checkSession();
 
+  /// Whether the server itself answers, within 5 seconds and never from the
+  /// API cache. A proxy's error page or a timeout counts as unreachable.
+  Future<bool> isReachable();
+
   // ---- Library -------------------------------------------------------------
 
   /// Fetches every track in the library.
@@ -137,6 +141,14 @@ abstract class MusicService {
   /// Creates a playlist and returns its id, or null if that failed.
   Future<String?> createPlaylist(String name, List<String> trackIds);
   Future<bool> addTrackToPlaylist(String playlistId, String trackId);
+
+  /// Whether [playlistId] exists on the server: false only when the server
+  /// answered that it does not, null when that could not be found out.
+  Future<bool?> playlistExists(String playlistId);
+
+  /// The ids of [playlistId]'s tracks, read live (never from the API cache),
+  /// or null if they could not be read.
+  Future<List<String>?> livePlaylistTrackIds(String playlistId);
   Future<bool> removeTrackFromPlaylist(String playlistId, String trackId);
   Future<bool> deletePlaylist(String playlistId);
 
@@ -177,6 +189,12 @@ abstract class MusicService {
   String getAlbumArtUrl(String albumId) => artworkUrl(albumId);
 
   // ---- Construction --------------------------------------------------------
+
+  /// Identifies the account [service] is signed in to: server type, address
+  /// and user. Data kept per account (likes, queued offline changes) is
+  /// tagged with it.
+  static String ownerOf(MusicService service) => '${service.type.id}|'
+      '${normalizeUrl(service.serverUrl)}|${service.userId}';
 
   /// Adds a scheme if the user left it out and makes sure the address ends
   /// with a slash.

@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -46,17 +47,16 @@ class DownloadsScreen extends ConsumerWidget {
         title: const Text('Downloads'),
       ),
       body: cachedAsync.when(
-        loading: () =>
-            const Center(child: CircularProgressIndicator(color: AppColors.primary)),
+        loading: () => const Center(
+            child: CircularProgressIndicator(color: AppColors.primary)),
         error: (e, _) => Center(
             child: Text('Error: $e',
                 style: const TextStyle(color: AppColors.textMuted))),
         data: (tracks) {
-          final totalBytes =
-              tracks.fold<int>(0, (sum, t) => sum + t.sizeBytes);
+          final totalBytes = tracks.fold<int>(0, (sum, t) => sum + t.sizeBytes);
           final playableTracks = _resolveDownloadedTracks(tracks, allTracks);
 
-          return Column(
+          final top = Column(
             children: [
               // Header
               Container(
@@ -72,8 +72,7 @@ class DownloadsScreen extends ConsumerWidget {
                     end: Alignment.bottomRight,
                   ),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                      color: AppColors.glassBorder, width: 0.5),
+                  border: Border.all(color: AppColors.glassBorder, width: 0.5),
                 ),
                 child: Column(
                   children: [
@@ -108,7 +107,9 @@ class DownloadsScreen extends ConsumerWidget {
                           Expanded(
                             child: ElevatedButton.icon(
                               onPressed: () {
-                                ref.read(queueNotifierProvider.notifier).playQueue(
+                                ref
+                                    .read(queueNotifierProvider.notifier)
+                                    .playQueue(
                                       playableTracks,
                                       0,
                                       fromType: 'downloads',
@@ -124,7 +125,8 @@ class DownloadsScreen extends ConsumerWidget {
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                               ),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                              icon: const Icon(Icons.play_arrow_rounded,
+                                  size: 20),
                               label: const Text('Play All'),
                             ),
                           ),
@@ -132,7 +134,9 @@ class DownloadsScreen extends ConsumerWidget {
                           Expanded(
                             child: OutlinedButton.icon(
                               onPressed: () {
-                                ref.read(queueNotifierProvider.notifier).playQueue(
+                                ref
+                                    .read(queueNotifierProvider.notifier)
+                                    .playQueue(
                                       playableTracks,
                                       0,
                                       fromType: 'downloads',
@@ -144,7 +148,8 @@ class DownloadsScreen extends ConsumerWidget {
                               },
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: AppColors.textPrimary,
-                                side: const BorderSide(color: AppColors.glassBorder),
+                                side: const BorderSide(
+                                    color: AppColors.glassBorder),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
                                 ),
@@ -161,33 +166,30 @@ class DownloadsScreen extends ConsumerWidget {
               ),
 
               const _DownloadActivity(),
+            ],
+          );
 
-              // List
-              Expanded(
-                child: tracks.isEmpty
-                    ? _emptyState(context)
-                    : ListView.separated(
-                        itemCount: tracks.length,
-                        separatorBuilder: (_, __) => const Divider(
-                            color: AppColors.surfaceVariant, height: 1),
-                        itemBuilder: (ctx, i) => _CachedTrackTile(
-                          track: tracks[i],
-                          resolvedTrack: playableTracks[i],
-                          allPlayable: playableTracks,
-                          index: i,
-                        ),
-                      ),
-              ),
+          Widget tile(int i) => _CachedTrackTile(
+                track: tracks[i],
+                resolvedTrack: playableTracks[i],
+                allPlayable: playableTracks,
+                index: i,
+              );
+          const divider = Divider(color: AppColors.surfaceVariant, height: 1);
 
-              // Cache Management buttons
-              if (tracks.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          // Cache Management buttons
+          final Widget? bottom = tracks.isEmpty
+              ? null
+              : Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Column(
                     children: [
                       OutlinedButton.icon(
                         onPressed: () async {
-                          final count = await ref.read(downloadProvider.notifier).pruneUnpinnedTracks();
+                          final count = await ref
+                              .read(downloadProvider.notifier)
+                              .pruneUnpinnedTracks();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
@@ -226,7 +228,41 @@ class DownloadsScreen extends ConsumerWidget {
                       ),
                     ],
                   ),
-                ),
+                );
+
+          // Landscape: no room to pin the header, so everything scrolls as
+          // one list. Portrait keeps the header and buttons pinned.
+          final size = MediaQuery.sizeOf(context);
+          if (size.width > size.height) {
+            return CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(child: top),
+                if (tracks.isEmpty)
+                  SliverFillRemaining(
+                      hasScrollBody: false, child: _emptyState(context))
+                else
+                  SliverList.separated(
+                    itemCount: tracks.length,
+                    separatorBuilder: (_, __) => divider,
+                    itemBuilder: (ctx, i) => tile(i),
+                  ),
+                if (bottom != null) SliverToBoxAdapter(child: bottom),
+              ],
+            );
+          }
+          return Column(
+            children: [
+              top,
+              Expanded(
+                child: tracks.isEmpty
+                    ? _emptyState(context)
+                    : ListView.separated(
+                        itemCount: tracks.length,
+                        separatorBuilder: (_, __) => divider,
+                        itemBuilder: (ctx, i) => tile(i),
+                      ),
+              ),
+              if (bottom != null) bottom,
             ],
           );
         },
@@ -323,9 +359,8 @@ class _DownloadActivity extends ConsumerWidget {
                   ? 'Downloading $pending ${pending == 1 ? 'track' : 'tracks'}'
                   : message!,
               style: TextStyle(
-                color: pending > 0
-                    ? AppColors.textPrimary
-                    : Colors.orangeAccent,
+                color:
+                    pending > 0 ? AppColors.textPrimary : Colors.orangeAccent,
                 fontSize: 13,
               ),
             ),
@@ -370,11 +405,11 @@ class _CachedTrackTile extends ConsumerWidget {
 
     final isKnownTrack = resolvedTrack.name != 'Downloaded Track';
     final title = isKnownTrack ? resolvedTrack.name : track.jellyfinId;
-    final artists = isKnownTrack ? resolvedTrack.artists.join(', ') : 'Downloaded file';
+    final artists =
+        isKnownTrack ? resolvedTrack.artists.join(', ') : 'Downloaded file';
 
     return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       leading: ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: SizedBox(
@@ -383,10 +418,18 @@ class _CachedTrackTile extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
-                  errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.music_note_rounded, size: 24, color: AppColors.primary),
+                  errorWidget: (_, __, ___) => const ArtPlaceholder(
+                      icon: Icons.music_note_rounded,
+                      size: 24,
+                      color: AppColors.primary),
                 )
-              : const ArtPlaceholder(icon: Icons.music_note_rounded, size: 24, color: AppColors.primary),
+              : const ArtPlaceholder(
+                  icon: Icons.music_note_rounded,
+                  size: 24,
+                  color: AppColors.primary),
         ),
       ),
       title: Text(

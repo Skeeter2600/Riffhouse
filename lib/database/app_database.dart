@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
@@ -65,16 +66,72 @@ class LocalTracks extends Table {
   DateTimeColumn get dateCreated => dateTime().nullable()();
 }
 
+/// Playlist edits and likes made while the server was unreachable, waiting
+/// to be sent (oldest first) by `PendingChangeSync`.
+class PendingChanges extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get kind => text()();
+  TextColumn get payloadJson => text()();
+
+  /// The account the change was made in (`MusicService.ownerOf`); it is
+  /// only ever sent to that account.
+  TextColumn get owner => text()();
+  DateTimeColumn get createdAt => dateTime()();
+}
+
+
+/// Podcast episodes the user downloaded; the audio file itself lives in the
+/// audio cache under `podcast_<guid>`.
+class DownloadedEpisodes extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get guid => text().unique()();
+  TextColumn get feedId => text()();
+  TextColumn get title => text()();
+  TextColumn get description => text()();
+  TextColumn get streamUrl => text()();
+  TextColumn get imageUrl => text()();
+  TextColumn get podcastTitle => text()();
+  TextColumn get podcastPublisher => text()();
+  DateTimeColumn get pubDate => dateTime()();
+  IntColumn get durationMs => integer()();
+  DateTimeColumn get downloadedAt => dateTime()();
+}
+
+/// One row per listen, kept for good. The basis for "what am I playing
+/// lately" (Heavy Rotation, frequently played); [PlaybackRecords] keeps the
+/// all-time totals.
+class Plays extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get jellyfinId => text()();
+  DateTimeColumn get playedAt => dateTime()();
+
+  // The same listen imported twice (old timestamp list, a restored backup)
+  // is stored once.
+  @override
+  List<Set<Column>> get uniqueKeys => [
+        {jellyfinId, playedAt},
+      ];
+}
+
 // ─── Database ─────────────────────────────────────────────────────────────────
 
-@DriftDatabase(tables: [CachedTracks, PlaybackRecords, LocalPlaylists, ServerConfigs, LocalTracks])
+@DriftDatabase(tables: [
+  CachedTracks,
+  PlaybackRecords,
+  LocalPlaylists,
+  ServerConfigs,
+  LocalTracks,
+  PendingChanges,
+  DownloadedEpisodes,
+  Plays,
+])
 class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(_openConnection());
 
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -88,6 +145,18 @@ class AppDatabase extends _$AppDatabase {
           if (from < 3) {
             // Adds a column with a default; existing rows are untouched.
             await m.addColumn(serverConfigs, serverConfigs.serverType);
+          }
+          if (from < 4) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(pendingChanges);
+          }
+          if (from < 5) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(downloadedEpisodes);
+          }
+          if (from < 6) {
+            // A new, empty table; nothing existing is touched.
+            await m.createTable(plays);
           }
         },
       );
@@ -169,6 +238,36 @@ class AppDatabase extends _$AppDatabase {
     }
   }
 
+  // ── Plays ─────────────────────────────────────────────────────────────────
+
+  /// Logs listens; ones already logged (same track, same second) are skipped.
+  Future<void> addPlays(Iterable<(String, DateTime)> entries) =>
+      batch((b) => b.insertAll(
+            plays,
+            [
+              for (final (id, at) in entries)
+                PlaysCompanion.insert(jellyfinId: id, playedAt: at),
+            ],
+            mode: InsertMode.insertOrIgnore,
+          ));
+
+  Future<void> addPlay(String jellyfinId, DateTime playedAt) =>
+      addPlays([(jellyfinId, playedAt)]);
+
+  Future<List<Play>> getAllPlays() =>
+      (select(plays)..orderBy([(t) => OrderingTerm.asc(t.playedAt)])).get();
+
+  /// Listens per track since [since].
+  Future<Map<String, int>> playCountsSince(DateTime since) async {
+    final n = plays.id.count();
+    final rows = await (selectOnly(plays)
+          ..addColumns([plays.jellyfinId, n])
+          ..where(plays.playedAt.isBiggerOrEqualValue(since))
+          ..groupBy([plays.jellyfinId]))
+        .get();
+    return {for (final r in rows) r.read(plays.jellyfinId)!: r.read(n)!};
+  }
+
   /// Returns up to [limit] playback records sorted by most-recently-played.
   Future<List<PlaybackRecord>> getRecentPlaybackRecords({int limit = 30}) =>
       (select(playbackRecords)
@@ -194,9 +293,83 @@ class AppDatabase extends _$AppDatabase {
     );
   }
 
+  /// Records a playlist seen on the server. A new row starts with an empty
+  /// track list; an existing row only gets its name and sync time updated,
+  /// so a list stored meanwhile (by pruning or an edit) is never overwritten.
+  Future<void> upsertServerPlaylist(String jellyfinId, String name) {
+    final now = DateTime.now();
+    return into(localPlaylists).insert(
+      LocalPlaylistsCompanion.insert(
+        jellyfinId: jellyfinId,
+        name: name,
+        trackIdsJson: '[]',
+        lastSyncedAt: now,
+      ),
+      onConflict: DoUpdate(
+        (_) => LocalPlaylistsCompanion(
+          name: Value(name),
+          lastSyncedAt: Value(now),
+        ),
+        target: [localPlaylists.jellyfinId],
+      ),
+    );
+  }
+
   Future<int> deleteLocalPlaylist(String jellyfinId) =>
       (delete(localPlaylists)..where((t) => t.jellyfinId.equals(jellyfinId)))
           .go();
+
+  /// Moves the row of [oldId] to [newId] (a playlist made offline that now
+  /// exists on the server). A placeholder row a sync may already have made
+  /// for [newId] is replaced.
+  Future<void> renameLocalPlaylist(String oldId, String newId) =>
+      transaction(() async {
+        if (await getLocalPlaylist(oldId) == null) return;
+        await deleteLocalPlaylist(newId);
+        await (update(localPlaylists)..where((t) => t.jellyfinId.equals(oldId)))
+            .write(LocalPlaylistsCompanion(jellyfinId: Value(newId)));
+      });
+
+  // ── PendingChanges ──────────────────────────────────────────────────────────
+
+  Future<int> addPendingChange(String kind, Map<String, dynamic> payload,
+          {required String owner}) =>
+      into(pendingChanges).insert(PendingChangesCompanion.insert(
+        kind: kind,
+        payloadJson: jsonEncode(payload),
+        owner: owner,
+        createdAt: DateTime.now(),
+      ));
+
+  /// Queued changes, oldest first; only [owner]'s when given.
+  Future<List<PendingChange>> getPendingChanges({String? owner}) {
+    final query = select(pendingChanges)
+      ..orderBy([(t) => OrderingTerm.asc(t.id)]);
+    if (owner != null) query.where((t) => t.owner.equals(owner));
+    return query.get();
+  }
+
+  Future<void> deletePendingChange(int id) =>
+      (delete(pendingChanges)..where((t) => t.id.equals(id))).go();
+
+  Future<void> updatePendingPayload(int id, Map<String, dynamic> payload) =>
+      (update(pendingChanges)..where((t) => t.id.equals(id)))
+          .write(PendingChangesCompanion(payloadJson: Value(jsonEncode(payload))));
+
+  // ── DownloadedEpisodes ──────────────────────────────────────────────────────
+
+  Future<List<DownloadedEpisode>> getAllDownloadedEpisodes() =>
+      select(downloadedEpisodes).get();
+
+  Future<void> upsertDownloadedEpisode(DownloadedEpisodesCompanion entry) =>
+      into(downloadedEpisodes).insert(
+        entry,
+        onConflict: DoUpdate((_) => entry.copyWith(id: const Value.absent()),
+            target: [downloadedEpisodes.guid]),
+      );
+
+  Future<int> deleteDownloadedEpisode(String guid) =>
+      (delete(downloadedEpisodes)..where((t) => t.guid.equals(guid))).go();
 
   // ── ServerConfig ─────────────────────────────────────────────────────────────
 

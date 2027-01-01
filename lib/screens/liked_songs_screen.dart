@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../audio/queue_notifier.dart';
 import '../models/jellyfin_models.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../services/favorites_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/track_card.dart';
@@ -28,7 +29,11 @@ class LikedSongsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final library = ref.watch(tracksProvider).valueOrNull ?? const [];
+    final offline = ref.watch(playabilityProvider).offline;
+    // Offline, only deliberately downloaded songs can play.
+    final library = offline
+        ? ref.watch(downloadedTracksProvider).valueOrNull ?? const []
+        : ref.watch(tracksProvider).valueOrNull ?? const [];
 
     return Scaffold(
       backgroundColor: AppColors.background,

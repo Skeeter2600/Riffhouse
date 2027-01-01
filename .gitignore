@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+.superpowers/
+
+# Local notes; the README images already in docs/ stay tracked
+/docs/

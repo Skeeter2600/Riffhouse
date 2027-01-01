@@ -86,13 +86,31 @@ Future<List<JellyfinTrack>?> getCachedSmartMix(String mixType) =>
 Future<void> cacheSmartMix(String mixType, List<JellyfinTrack> tracks) =>
     _persistMix(mixType, tracks);
 
+/// Mixes regenerated from the downloaded pool while offline. Kept in memory
+/// only, so the cached online mix in prefs is never overwritten.
+final Map<String, _CachedMix> _offlineMixMemory = {};
+
+/// Today's cached mix for [mixType] reduced to what [playability] can play, or
+/// null when there is none or too little of it survives (fewer than half), in
+/// which case the caller regenerates from the playable pool.
+Future<List<JellyfinTrack>?> getPlayableCachedSmartMix(
+    String mixType, Playability playability) async {
+  final cached = await _getPersistedMix(mixType);
+  if (cached == null || cached.isEmpty) return null;
+  final playable = playability.filter(cached);
+  if (playable.isEmpty || playable.length * 2 < cached.length) return null;
+  return playable;
+}
+
 Future<void> clearSmartMixCache([String? mixType]) async {
   _mixCacheEpoch++;
   if (mixType != null) {
     _mixMemoryCache.remove(mixType);
+    _offlineMixMemory.remove(mixType);
     _mixInFlight.remove(mixType);
   } else {
     _mixMemoryCache.clear();
+    _offlineMixMemory.clear();
     _mixInFlight.clear();
   }
   try {
@@ -169,19 +187,29 @@ final smartMixTracksProvider =
   final podcastService = ref.read(podcastServiceProvider);
 
   // Return persisted/cached result if still valid (before midnight).
-  final cached = await _getPersistedMix(mixType);
-  if (cached != null && cached.isNotEmpty) {
-    return cached;
+  final playability = ref.watch(playabilityProvider);
+  final cached = await getPlayableCachedSmartMix(mixType, playability);
+  if (cached != null) return cached;
+
+  if (playability.offline) {
+    final mem = _offlineMixMemory[mixType];
+    if (mem != null && _isMixCacheValid(mem.generatedAt)) {
+      final still = playability.filter(mem.tracks);
+      if (still.isNotEmpty) return still;
+    }
   }
 
   final running = _mixInFlight[mixType];
-  if (running != null) return running;
+  // The running generation may have started under different connectivity (the
+  // provider reruns when it changes), so reduce it to what plays right now.
+  if (running != null) return playability.filter(await running);
 
   final generation = _generateSmartMix(
     mixType: mixType,
     tracksFuture: tracksFuture,
     playlistService: playlistService,
     podcastService: podcastService,
+    playability: playability,
   );
   _mixInFlight[mixType] = generation;
   try {
@@ -198,9 +226,10 @@ Future<List<JellyfinTrack>> _generateSmartMix({
   required Future<List<JellyfinTrack>> tracksFuture,
   required PlaylistService playlistService,
   required PodcastService podcastService,
+  required Playability playability,
 }) async {
   final epoch = _mixCacheEpoch;
-  final tracks = await tracksFuture;
+  final tracks = playability.filter(await tracksFuture);
   var complete = true;
 
   List<JellyfinTrack> result;
@@ -219,6 +248,9 @@ Future<List<JellyfinTrack>> _generateSmartMix({
       libraryTracks: tracks,
       podcastService: podcastService,
       onIncomplete: () => complete = false,
+      canPlay: playability.canPlay,
+      offline: playability.offline,
+      offlinePlaylistTrackIds: DownloadRegistry.instance.playlistTrackIds,
     );
   } else if (mixType == 'heavy') {
     result = await playlistService.getHeavyRotation(libraryTracks: tracks);
@@ -230,7 +262,12 @@ Future<List<JellyfinTrack>> _generateSmartMix({
 
   // Persist result until next midnight, unless a source failed to load (retry
   // on the next open) or the cache was cleared while generating.
-  if (complete && result.isNotEmpty && epoch == _mixCacheEpoch) {
+  if (playability.offline) {
+    // Never overwrite the online mix with an offline-pool one.
+    if (result.isNotEmpty) {
+      _offlineMixMemory[mixType] = _CachedMix(result, DateTime.now());
+    }
+  } else if (complete && result.isNotEmpty && epoch == _mixCacheEpoch) {
     await _persistMix(mixType, result);
   }
   return result;

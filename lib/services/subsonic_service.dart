@@ -288,6 +288,19 @@ class SubsonicService extends MusicService {
   // ---------------------------------------------------------------------------
 
   @override
+  Future<bool> isReachable() async {
+    try {
+      await _get('ping', live: true).timeout(const Duration(seconds: 5));
+      return true;
+    } on SubsonicError {
+      // A failure answer (e.g. bad credentials) still came from the server.
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<SessionStatus> checkSession() async {
     try {
       await _get('ping', live: true);
@@ -459,7 +472,10 @@ class SubsonicService extends MusicService {
     bool throwOnError = false,
   }) async {
     try {
-      final body = await _get('getPlaylist', params: {'id': playlistId});
+      // Callers that need the server's answer (pruning) must never get a
+      // cached one.
+      final body = await _get('getPlaylist',
+          params: {'id': playlistId}, live: throwOnError);
       final playlist = body['playlist'];
       return _list(playlist is Map ? playlist['entry'] : null)
           .map(trackFromJson)
@@ -669,6 +685,31 @@ class SubsonicService extends MusicService {
           .where((p) => p['name'] == name)
           .toList();
       return named.isEmpty ? null : _text(named.last['id']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool?> playlistExists(String playlistId) async {
+    try {
+      await _get('getPlaylist', params: {'id': playlistId}, live: true);
+      return true;
+    } on SubsonicError catch (e) {
+      return e.code == 70 ? false : null; // 70: not found
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<List<String>?> livePlaylistTrackIds(String playlistId) async {
+    try {
+      final body =
+          await _get('getPlaylist', params: {'id': playlistId}, live: true);
+      final playlist = body['playlist'];
+      if (playlist is! Map) return null;
+      return [for (final e in _list(playlist['entry'])) '${e['id']}'];
     } catch (_) {
       return null;
     }

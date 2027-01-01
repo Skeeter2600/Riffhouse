@@ -27,6 +27,8 @@ class _PlaylistResultTile extends ConsumerWidget {
             child: imageUrl != null
                 ? CachedNetworkImage(
                     imageUrl: imageUrl,
+                    cacheManager: AppImageCache.manager,
+                    cacheKey: AppImageCache.keyFor(imageUrl),
                     fit: BoxFit.cover,
                     errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.queue_music_rounded),
                   )
@@ -74,6 +76,8 @@ class _AlbumResultTile extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.album_rounded),
                 )

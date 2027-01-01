@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../models/jellyfin_models.dart';
+import '../models/podcast_episode.dart';
 import '../providers/auth_provider.dart';
+import '../providers/offline_provider.dart';
+import '../widgets/episode_result_tile.dart';
 import '../theme/app_theme.dart';
 import '../widgets/track_card.dart';
 import '../widgets/art_placeholder.dart';
@@ -17,12 +21,21 @@ class _SearchResults {
   final List<JellyfinTrack> tracks;
   final List<JellyfinAlbum> albums;
   final List<JellyfinArtist> artists;
+  final List<PodcastEpisode> episodes;
+  final List<JellyfinPlaylist> playlists;
   const _SearchResults({
     this.tracks = const [],
     this.albums = const [],
     this.artists = const [],
+    this.episodes = const [],
+    this.playlists = const [],
   });
-  bool get isEmpty => tracks.isEmpty && albums.isEmpty && artists.isEmpty;
+  bool get isEmpty =>
+      tracks.isEmpty &&
+      albums.isEmpty &&
+      artists.isEmpty &&
+      episodes.isEmpty &&
+      playlists.isEmpty;
 }
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
@@ -65,6 +78,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   Future<void> _runSearch(String query) async {
+    if (ref.read(offlineStatusProvider).offline) {
+      setState(() => _isSearching = true);
+      final r = await ref.read(offlineSearchProvider(query).future);
+      if (mounted) {
+        setState(() {
+          _isSearching = false;
+          _results = _SearchResults(
+            tracks: r.tracks,
+            albums: r.albums,
+            artists: r.artists,
+            episodes: r.episodes,
+            playlists: r.playlists,
+          );
+        });
+      }
+      return;
+    }
+
     final service = ref.read(musicServiceProvider);
     if (service == null) return;
 
@@ -175,6 +206,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           ..._results.artists.map((a) => _ArtistResultTile(artist: a)),
         ],
 
+        // Playlists (offline search only)
+        if (_results.playlists.isNotEmpty) ...[
+          _sectionHeader('Playlists', _results.playlists.length),
+          ..._results.playlists.map((p) => _PlaylistResultTile(playlist: p)),
+        ],
+
+        // Episodes (offline search only)
+        if (_results.episodes.isNotEmpty) ...[
+          _sectionHeader('Episodes', _results.episodes.length),
+          ..._results.episodes.map((e) => EpisodeResultTile(episode: e)),
+        ],
+
         const SizedBox(height: 80),
       ],
     );
@@ -250,6 +293,8 @@ class _AlbumResultTile extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) => const ArtPlaceholder(icon: Icons.album),
                 )
@@ -263,6 +308,33 @@ class _AlbumResultTile extends ConsumerWidget {
           style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
       trailing: const Icon(Icons.chevron_right, color: AppColors.textMuted),
       onTap: () => context.push('/album/${album.id}'),
+    );
+  }
+}
+
+class _PlaylistResultTile extends StatelessWidget {
+  final JellyfinPlaylist playlist;
+  const _PlaylistResultTile({required this.playlist});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: const SizedBox(
+          width: 48,
+          height: 48,
+          child: ArtPlaceholder(icon: Icons.queue_music_rounded),
+        ),
+      ),
+      title: Text(playlist.name,
+          style: const TextStyle(
+              color: AppColors.textPrimary, fontWeight: FontWeight.w500)),
+      subtitle: Text('${playlist.trackCount} tracks',
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
+      trailing: const Icon(Icons.chevron_right, color: AppColors.textMuted),
+      onTap: () => context.push('/playlist/${playlist.id}'),
     );
   }
 }

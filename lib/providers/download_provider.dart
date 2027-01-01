@@ -9,9 +9,45 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/jellyfin_models.dart';
+import '../offline/app_image_cache.dart';
+import '../offline/connectivity_monitor.dart';
+import '../offline/download_registry.dart';
+import '../offline/pending_change_sync.dart';
+import '../services/cache_service.dart';
+import '../services/music_service.dart';
 import '../utils/formatters.dart';
 import 'auth_provider.dart';
 import 'library_provider.dart';
+
+/// Why downloads cannot run right now (Wi-Fi only without Wi-Fi, storage
+/// limit reached), or null if they can. Shared by music and podcast downloads.
+Future<String?> downloadBlockedReason({
+  required bool wifiOnly,
+  required int storageLimitBytes,
+  required CacheService cache,
+}) async {
+  if (wifiOnly && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    try {
+      final connections = await Connectivity().checkConnectivity();
+      final unmetered = connections.contains(ConnectivityResult.wifi) ||
+          connections.contains(ConnectivityResult.ethernet);
+      if (!unmetered) {
+        return 'Downloads are set to Wi-Fi only. Connect to Wi-Fi and try again.';
+      }
+    } catch (_) {
+      // If the connection type cannot be read, do not block.
+    }
+  }
+
+  if (storageLimitBytes > 0) {
+    final used = await cache.getCacheSizeBytes();
+    if (used >= storageLimitBytes) {
+      return 'Download limit of ${formatBytes(storageLimitBytes)} reached. '
+          'Raise it in Settings or remove some downloads.';
+    }
+  }
+  return null;
+}
 
 class DownloadState {
   /// Tracks being downloaded right now.
@@ -101,9 +137,6 @@ class _Job {
 }
 
 class DownloadNotifier extends Notifier<DownloadState> {
-  static const _downloadedPlaylistsPrefKey = 'downloaded_playlist_ids_v1';
-  static const _downloadedAlbumsPrefKey = 'downloaded_album_ids_v1';
-  static const _pinnedTracksPrefKey = 'pinned_track_ids_v1';
   static const _wifiOnlyPrefKey = 'downloads_wifi_only';
   static const _storageLimitPrefKey = 'downloads_storage_limit_bytes';
 
@@ -116,34 +149,105 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
   @override
   DownloadState build() {
+    final registry = DownloadRegistry.instance;
+    registry.revision.addListener(_syncFromRegistry);
+    ref.onDispose(() => registry.revision.removeListener(_syncFromRegistry));
     _load();
-    return const DownloadState();
+    return DownloadState(
+      downloadedPlaylistIds: {...registry.downloadedPlaylistIds},
+      downloadedAlbumIds: {...registry.downloadedAlbumIds},
+      pinnedTrackIds: {...registry.pinnedTrackIds},
+    );
   }
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    final registry = DownloadRegistry.instance;
     state = state.copyWith(
-      downloadedPlaylistIds:
-          (prefs.getStringList(_downloadedPlaylistsPrefKey) ?? []).toSet(),
-      downloadedAlbumIds:
-          (prefs.getStringList(_downloadedAlbumsPrefKey) ?? []).toSet(),
-      pinnedTrackIds:
-          (prefs.getStringList(_pinnedTracksPrefKey) ?? []).toSet(),
+      downloadedPlaylistIds: {...registry.downloadedPlaylistIds},
+      downloadedAlbumIds: {...registry.downloadedAlbumIds},
+      pinnedTrackIds: {...registry.pinnedTrackIds},
       wifiOnly: prefs.getBool(_wifiOnlyPrefKey) ?? false,
       storageLimitBytes: prefs.getInt(_storageLimitPrefKey) ?? 0,
     );
     // Auto-prune temporary / unpinned tracks on startup
     await pruneUnpinnedTracks();
+    if (ConnectivityMonitor.instance?.serverReachable.value != false) {
+      await backfillArt();
+    }
   }
 
-  Future<void> _persistSets() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(
-        _downloadedPlaylistsPrefKey, state.downloadedPlaylistIds.toList());
-    await prefs.setStringList(
-        _downloadedAlbumsPrefKey, state.downloadedAlbumIds.toList());
-    await prefs.setStringList(
-        _pinnedTracksPrefKey, state.pinnedTrackIds.toList());
+  /// The registry owns the three sets; state mirrors it.
+  void _syncFromRegistry() {
+    final r = DownloadRegistry.instance;
+    state = state.copyWith(
+      downloadedPlaylistIds: {...r.downloadedPlaylistIds},
+      downloadedAlbumIds: {...r.downloadedAlbumIds},
+      pinnedTrackIds: {...r.pinnedTrackIds},
+    );
+  }
+
+  /// Applies a change to the registry's sets (never to a stale copy).
+  Future<void> _edit({
+    Set<String> addPinned = const {},
+    Set<String> removePinned = const {},
+    Set<String> addPlaylists = const {},
+    Set<String> removePlaylists = const {},
+    Set<String> addAlbums = const {},
+    Set<String> removeAlbums = const {},
+    bool clear = false,
+  }) {
+    final r = DownloadRegistry.instance;
+    Set<String> next(Set<String> cur, Set<String> add, Set<String> rem) =>
+        clear ? {...add} : {...cur, ...add}.difference(rem);
+    return r.setSets(
+      pinned: next(r.pinnedTrackIds, addPinned, removePinned),
+      playlists: next(r.downloadedPlaylistIds, addPlaylists, removePlaylists),
+      albums: next(r.downloadedAlbumIds, addAlbums, removeAlbums),
+    );
+  }
+
+  /// Prefetches every picture the UI shows for [track]: its own art, the
+  /// album fallback, and the album card's tagged art when known.
+  Future<void> _prefetchArt(MusicService service, JellyfinTrack track,
+      Map<String, String?> albumTags) async {
+    final urls = <String>{
+      if (track.imageTag != null)
+        service.getImageUrl(track.id, track.imageTag!),
+      if (track.albumId.isNotEmpty) service.getAlbumArtUrl(track.albumId),
+      if (track.albumId.isNotEmpty && albumTags[track.albumId] != null)
+        service.getImageUrl(track.albumId, albumTags[track.albumId]!),
+    };
+    for (final u in urls) {
+      await AppImageCache.prefetch(u);
+    }
+  }
+
+  /// Album image tags already loaded; the album list is not fetched for this.
+  Map<String, String?> _knownAlbumTags() => {
+        for (final a in ref.read(albumsProvider).valueOrNull ?? const [])
+          a.id: a.imageTag,
+      };
+
+  /// Fetches album art for every downloaded track that does not have it yet,
+  /// so downloads made before art was kept still show pictures offline.
+  Future<void> backfillArt() async {
+    final service = ref.read(musicServiceProvider);
+    if (service == null) return;
+    // At startup the album list is usually still loading; wait for it so
+    // album cards' tagged art is fetched too, not just the track art.
+    var tags = _knownAlbumTags();
+    if (tags.isEmpty) {
+      try {
+        final albums = await ref
+            .read(albumsProvider.future)
+            .timeout(const Duration(seconds: 60));
+        tags = {for (final a in albums) a.id: a.imageTag};
+      } catch (_) {}
+    }
+    for (final t in await DownloadRegistry.instance.downloadedTracks()) {
+      await _prefetchArt(service, t, tags);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -259,6 +363,9 @@ class DownloadNotifier extends Notifier<DownloadState> {
       );
       ok = true;
       ref.read(cachedTracksProvider.notifier).refresh();
+      if (service != null) {
+        unawaited(_prefetchArt(service, job.track, _knownAlbumTags()));
+      }
     } catch (_) {
       // Failed or cancelled. The partial file stays so a retry resumes.
     } finally {
@@ -284,31 +391,11 @@ class DownloadNotifier extends Notifier<DownloadState> {
     }
   }
 
-  /// Why downloads cannot run right now, or null if they can.
-  Future<String?> _blockedReason() async {
-    if (state.wifiOnly && !kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
-      try {
-        final connections = await Connectivity().checkConnectivity();
-        final unmetered = connections.contains(ConnectivityResult.wifi) ||
-            connections.contains(ConnectivityResult.ethernet);
-        if (!unmetered) {
-          return 'Downloads are set to Wi-Fi only. Connect to Wi-Fi and try again.';
-        }
-      } catch (_) {
-        // If the connection type cannot be read, do not block.
-      }
-    }
-
-    final limit = state.storageLimitBytes;
-    if (limit > 0) {
-      final used = await ref.read(cacheServiceProvider).getCacheSizeBytes();
-      if (used >= limit) {
-        return 'Download limit of ${formatBytes(limit)} reached. '
-            'Raise it in Settings or remove some downloads.';
-      }
-    }
-    return null;
-  }
+  Future<String?> _blockedReason() => downloadBlockedReason(
+        wifiOnly: state.wifiOnly,
+        storageLimitBytes: state.storageLimitBytes,
+        cache: ref.read(cacheServiceProvider),
+      );
 
   Future<void> _downloadBatch(String batchId, List<JellyfinTrack> tracks) async {
     final cacheService = ref.read(cacheServiceProvider);
@@ -376,16 +463,13 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
   /// Downloads [track] and keeps it until the user removes it.
   Future<bool> downloadSingleTrack(JellyfinTrack track) async {
-    state = state.copyWith(pinnedTrackIds: {...state.pinnedTrackIds, track.id});
-    await _persistSets();
+    await _edit(addPinned: {track.id});
     return _enqueue(track);
   }
 
   Future<void> removeDownloadedTrack(String trackId) async {
     _cancelWhere((job) => job.track.id == trackId);
-    state = state.copyWith(
-        pinnedTrackIds: {...state.pinnedTrackIds}..remove(trackId));
-    await _persistSets();
+    await _edit(removePinned: {trackId});
     await ref.read(cacheServiceProvider).deleteCachedTrack(trackId);
     ref.read(cachedTracksProvider.notifier).refresh();
   }
@@ -394,21 +478,23 @@ class DownloadNotifier extends Notifier<DownloadState> {
   // Playlists
   // ---------------------------------------------------------------------------
 
-  Future<void> downloadPlaylist(String playlistId, List<JellyfinTrack> tracks) async {
-    state = state.copyWith(
-        downloadedPlaylistIds: {...state.downloadedPlaylistIds, playlistId});
-    await _persistSets();
+  Future<void> downloadPlaylist(
+      String playlistId, String name, List<JellyfinTrack> tracks) async {
+    await DownloadRegistry.instance.storePlaylistTrackIds(
+        playlistId, name, tracks.map((t) => t.id).toList());
+    await _edit(addPlaylists: {playlistId});
     await _downloadBatch(playlistId, tracks);
   }
 
   /// Toggle download for a playlist.
   Future<void> togglePlaylistDownload({
     required String playlistId,
+    required String name,
     required List<JellyfinTrack> tracks,
     required bool enable,
   }) async {
     if (enable) {
-      await downloadPlaylist(playlistId, tracks);
+      await downloadPlaylist(playlistId, name, tracks);
     } else {
       await removePlaylistDownloads(playlistId, tracks);
     }
@@ -418,16 +504,32 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// If this playlist is marked as downloaded, automatically download the track.
   Future<void> onTrackAddedToPlaylist(String playlistId, JellyfinTrack track) async {
     if (isPlaylistDownloaded(playlistId)) {
+      final r = DownloadRegistry.instance;
+      // PlaylistService usually stored it already.
+      if (!r.playlistTrackIds(playlistId).contains(track.id)) {
+        await r.storePlaylistTrackIds(playlistId,
+            r.playlistName(playlistId) ?? playlistId,
+            [...r.playlistTrackIds(playlistId), track.id]);
+      }
       await _enqueue(track);
     }
   }
 
+  /// Called when a track is removed from a playlist: drops it from the
+  /// stored list so it stops counting as downloaded through that playlist.
+  Future<void> onTrackRemovedFromPlaylist(
+      String playlistId, String trackId) async {
+    final r = DownloadRegistry.instance;
+    if (!r.downloadedPlaylistIds.contains(playlistId)) return;
+    await r.storePlaylistTrackIds(
+        playlistId,
+        r.playlistName(playlistId) ?? playlistId,
+        r.playlistTrackIds(playlistId).where((i) => i != trackId).toList());
+  }
+
   Future<void> removePlaylistDownloads(String playlistId, List<JellyfinTrack> tracks) async {
     cancelBatch(playlistId);
-    state = state.copyWith(
-        downloadedPlaylistIds: {...state.downloadedPlaylistIds}
-          ..remove(playlistId));
-    await _persistSets();
+    await _edit(removePlaylists: {playlistId});
     await pruneUnpinnedTracks();
   }
 
@@ -436,22 +538,16 @@ class DownloadNotifier extends Notifier<DownloadState> {
   // ---------------------------------------------------------------------------
 
   Future<void> downloadAlbum(String albumId, List<JellyfinTrack> tracks) async {
-    state = state.copyWith(
-      downloadedAlbumIds: {...state.downloadedAlbumIds, albumId},
-      pinnedTrackIds: {...state.pinnedTrackIds, ...tracks.map((t) => t.id)},
-    );
-    await _persistSets();
+    await _edit(
+        addAlbums: {albumId}, addPinned: tracks.map((t) => t.id).toSet());
     await _downloadBatch(albumId, tracks);
   }
 
   Future<void> removeAlbumDownloads(String albumId, List<JellyfinTrack> tracks) async {
     cancelBatch(albumId);
-    state = state.copyWith(
-      downloadedAlbumIds: {...state.downloadedAlbumIds}..remove(albumId),
-      pinnedTrackIds:
-          state.pinnedTrackIds.difference(tracks.map((t) => t.id).toSet()),
-    );
-    await _persistSets();
+    await _edit(
+        removeAlbums: {albumId},
+        removePinned: tracks.map((t) => t.id).toSet());
     // Tracks that are also in a downloaded playlist survive the prune.
     await pruneUnpinnedTracks();
   }
@@ -463,13 +559,8 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// Deletes every downloaded file and forgets what was marked for download.
   Future<void> clearAllDownloads() async {
     cancelAll();
-    state = state.copyWith(
-      downloadedPlaylistIds: const {},
-      downloadedAlbumIds: const {},
-      pinnedTrackIds: const {},
-      clearMessage: true,
-    );
-    await _persistSets();
+    state = state.copyWith(clearMessage: true);
+    await _edit(clear: true);
     await ref.read(cachedTracksProvider.notifier).clearAll();
   }
 
@@ -477,6 +568,9 @@ class DownloadNotifier extends Notifier<DownloadState> {
   /// or with an album) nor part of a downloaded playlist: the songs the
   /// player cached while streaming. Returns the number of files pruned.
   Future<int> pruneUnpinnedTracks() async {
+    // Deleting files on a stale picture of the server is never safe: only
+    // prune while the server is known to be reachable.
+    if (ConnectivityMonitor.instance?.serverReachable.value != true) return 0;
     final cacheService = ref.read(cacheServiceProvider);
     final allCached = await cacheService.getAllCachedTracks();
     if (allCached.isEmpty) return 0;
@@ -486,13 +580,27 @@ class DownloadNotifier extends Notifier<DownloadState> {
     // from the server: offline, or with the server down, nothing is removed.
     final service = ref.read(musicServiceProvider);
     if (service == null) return 0;
+    final registry = DownloadRegistry.instance;
     final Set<String> pinnedTrackIds = {...state.pinnedTrackIds};
 
+    // Playlists made or edited offline whose changes are not on the server
+    // yet keep their stored list; the server's would be out of date.
+    final pending = await PendingChangeSync.pendingPlaylistIds(
+        registry.db, MusicService.ownerOf(service));
     for (final plId in state.downloadedPlaylistIds) {
+      if (pending.contains(plId) ||
+          plId.startsWith(PendingChangeSync.localPrefix)) {
+        pinnedTrackIds.addAll(registry.playlistTrackIds(plId));
+        continue;
+      }
       try {
         final plTracks =
             await service.getPlaylistTracks(plId, throwOnError: true);
         pinnedTrackIds.addAll(plTracks.map((t) => t.id));
+        await registry.storePlaylistTrackIds(
+            plId,
+            registry.playlistName(plId) ?? plId,
+            plTracks.map((t) => t.id).toList());
       } catch (_) {
         return 0;
       }
@@ -500,7 +608,8 @@ class DownloadNotifier extends Notifier<DownloadState> {
 
     int prunedCount = 0;
     for (final cached in allCached) {
-      if (!pinnedTrackIds.contains(cached.jellyfinId) &&
+      if (!cached.jellyfinId.startsWith('podcast_') &&
+          !pinnedTrackIds.contains(cached.jellyfinId) &&
           !_jobs.containsKey(cached.jellyfinId)) {
         await cacheService.deleteCachedTrack(cached.jellyfinId);
         prunedCount++;

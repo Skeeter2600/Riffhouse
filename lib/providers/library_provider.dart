@@ -11,8 +11,14 @@ import '../models/jellyfin_models.dart';
 import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
 import '../services/podcast_service.dart';
+import '../offline/offline_library.dart';
+import '../offline/download_registry.dart';
+import '../offline/pending_change_sync.dart';
+import '../offline/playability.dart';
+import '../offline/podcast_download_store.dart';
 import 'auth_provider.dart';
 import 'database_provider.dart';
+import 'offline_provider.dart';
 import 'podcast_provider.dart';
 import '../audio/queue_notifier.dart';
 import '../utils/log.dart';
@@ -255,15 +261,32 @@ final tracksProvider =
 // Albums
 // ---------------------------------------------------------------------------
 
+/// Whether the app is offline, rebuilding the caller only when that flips.
+/// Offline, the caller also follows the downloaded set (which is all it
+/// lists then); online, download changes must not refetch from the server.
+bool _watchOffline(Ref ref) {
+  final offline = ref.watch(offlineStatusProvider.select((s) => s.offline));
+  if (offline) ref.watch(downloadRegistryRevisionProvider);
+  return offline;
+}
+
 class AlbumsNotifier extends AsyncNotifier<List<JellyfinAlbum>> {
   @override
   Future<List<JellyfinAlbum>> build() async {
+    if (_watchOffline(ref)) return _fromDownloads();
     final service = ref.watch(musicServiceProvider);
     if (service == null) return [];
     return service.getAlbums();
   }
 
+  Future<List<JellyfinAlbum>> _fromDownloads() async => albumsFromTracks(
+      await ref.read(downloadedTracksProvider.future));
+
   Future<void> refresh() async {
+    if (ref.read(offlineStatusProvider).offline) {
+      state = await AsyncValue.guard(_fromDownloads);
+      return;
+    }
     final service = ref.read(musicServiceProvider);
     // Do not wipe state if service is not yet available.
     if (service == null) return;
@@ -283,12 +306,20 @@ final albumsProvider =
 class ArtistsNotifier extends AsyncNotifier<List<JellyfinArtist>> {
   @override
   Future<List<JellyfinArtist>> build() async {
+    if (_watchOffline(ref)) return _fromDownloads();
     final service = ref.watch(musicServiceProvider);
     if (service == null) return [];
     return service.getArtists();
   }
 
+  Future<List<JellyfinArtist>> _fromDownloads() async => artistsFromTracks(
+      await ref.read(downloadedTracksProvider.future));
+
   Future<void> refresh() async {
+    if (ref.read(offlineStatusProvider).offline) {
+      state = await AsyncValue.guard(_fromDownloads);
+      return;
+    }
     final service = ref.read(musicServiceProvider);
     // Do not wipe state if service is not yet available.
     if (service == null) return;
@@ -308,6 +339,12 @@ final artistsProvider =
 class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
   @override
   Future<List<JellyfinPlaylist>> build() async {
+    // Reload when queued offline playlists are created on the server.
+    final changes = PendingChangeSync.playlistsChanged;
+    void reload() => ref.invalidateSelf();
+    changes.addListener(reload);
+    ref.onDispose(() => changes.removeListener(reload));
+    if (_watchOffline(ref)) return _fromDownloads();
     final service = ref.watch(musicServiceProvider);
     final db = ref.watch(databaseProvider);
 
@@ -331,14 +368,7 @@ class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
       final remote = await service.getPlaylists();
       if (remote.isNotEmpty) {
         for (final p in remote) {
-          final existing = await db.getLocalPlaylist(p.id);
-          await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
-            id: existing != null ? Value(existing.id) : const Value.absent(),
-            jellyfinId: Value(p.id),
-            name: Value(p.name),
-            trackIdsJson: existing != null ? Value(existing.trackIdsJson) : const Value('[]'),
-            lastSyncedAt: Value(DateTime.now()),
-          ));
+          await db.upsertServerPlaylist(p.id, p.name);
         }
         return remote;
       }
@@ -363,7 +393,17 @@ class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
     return [];
   }
 
+  Future<List<JellyfinPlaylist>> _fromDownloads() async {
+    final rows = await ref.read(databaseProvider).getAllLocalPlaylists();
+    final registry = ref.read(downloadRegistryProvider);
+    return playlistsFromRegistry(rows, registry.isTrackDownloaded);
+  }
+
   Future<void> refresh() async {
+    if (ref.read(offlineStatusProvider).offline) {
+      state = await AsyncValue.guard(_fromDownloads);
+      return;
+    }
     state = const AsyncLoading();
     state = await AsyncValue.guard(() async {
       final service = ref.read(musicServiceProvider);
@@ -386,14 +426,7 @@ class PlaylistsNotifier extends AsyncNotifier<List<JellyfinPlaylist>> {
 
       final remote = await service.getPlaylists();
       for (final p in remote) {
-        final existing = await db.getLocalPlaylist(p.id);
-        await db.upsertLocalPlaylist(LocalPlaylistsCompanion(
-          id: existing != null ? Value(existing.id) : const Value.absent(),
-          jellyfinId: Value(p.id),
-          name: Value(p.name),
-          trackIdsJson: existing != null ? Value(existing.trackIdsJson) : const Value('[]'),
-          lastSyncedAt: Value(DateTime.now()),
-        ));
+        await db.upsertServerPlaylist(p.id, p.name);
       }
       return remote;
     });
@@ -410,6 +443,11 @@ final playlistsProvider =
 
 final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
     (ref, albumId) async {
+  if (_watchOffline(ref)) {
+    final downloaded = await ref.read(downloadedTracksProvider.future);
+    return List<JellyfinTrack>.unmodifiable(
+        downloaded.where((t) => t.albumId == albumId));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getAlbumTracks(albumId);
@@ -428,6 +466,10 @@ final albumTracksProvider = FutureProvider.family<List<JellyfinTrack>, String>(
 
 final artistAlbumsProvider =
     FutureProvider.family<List<JellyfinAlbum>, String>((ref, artistId) async {
+  if (_watchOffline(ref)) {
+    final downloaded = await ref.read(downloadedTracksProvider.future);
+    return albumsFromTracks(tracksForArtist(artistId, downloaded));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   return service.getArtistAlbums(artistId);
@@ -435,6 +477,11 @@ final artistAlbumsProvider =
 
 final artistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>((ref, artistId) async {
+  if (_watchOffline(ref)) {
+    final downloaded = await ref.read(downloadedTracksProvider.future);
+    return List<JellyfinTrack>.unmodifiable(
+        tracksForArtist(artistId, downloaded));
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getArtistTracks(artistId);
@@ -448,6 +495,19 @@ final artistTracksProvider =
 final playlistTracksProvider =
     FutureProvider.family<List<JellyfinTrack>, String>(
         (ref, playlistId) async {
+  // A playlist made offline exists only here until it is sent.
+  if (_watchOffline(ref) ||
+      playlistId.startsWith(PendingChangeSync.localPrefix)) {
+    ref.watch(downloadRegistryRevisionProvider);
+    final registry = ref.read(downloadRegistryProvider);
+    final byId = {
+      for (final t in await ref.read(downloadedTracksProvider.future)) t.id: t,
+    };
+    return List<JellyfinTrack>.unmodifiable([
+      for (final id in registry.playlistTrackIds(playlistId))
+        if (byId[id] != null) byId[id]!,
+    ]);
+  }
   final service = ref.watch(musicServiceProvider);
   if (service == null) return const [];
   final tracks = await service.getPlaylistTracks(playlistId);
@@ -482,6 +542,8 @@ class CachedTracksNotifier extends AsyncNotifier<List<CachedTrack>> {
 
   Future<void> clearAll() async {
     final cacheService = ref.read(cacheServiceProvider);
+    // Podcast episodes are cached tracks too; their records go as well.
+    await PodcastDownloadStore.instance.clearAll();
     final tracks = state.valueOrNull ?? [];
     for (final t in tracks) {
       await cacheService.deleteCachedTrack(t.jellyfinId);

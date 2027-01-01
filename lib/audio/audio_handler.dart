@@ -10,7 +10,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:dio/dio.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+import '../offline/app_image_cache.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,14 +19,20 @@ import 'package:drift/drift.dart';
 import '../database/app_database.dart';
 import '../models/jellyfin_models.dart';
 import '../services/cache_service.dart';
+import '../offline/download_registry.dart';
+import '../offline/connectivity_monitor.dart';
+import '../offline/playability.dart';
+import '../offline/podcast_positions.dart';
+import 'next_episode.dart';
+import 'podcast_resume.dart';
 import '../services/favorites_store.dart';
 import '../services/jellyfin_service.dart';
 import '../services/playlist_service.dart';
 import '../providers/library_provider.dart';
 import 'android_auto_handler.dart';
 import 'queue_order.dart';
+import '../offline/offline_library.dart' show playlistsFromRegistry;
 import '../services/podcast_service.dart';
-import '../models/podcast_episode.dart';
 import '../models/podcast_feed.dart';
 import '../utils/playback_diagnostics.dart';
 
@@ -37,6 +43,16 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   final CacheService _cacheService;
   final PlaylistService _playlistService;
   late final AndroidAutoHandler _autoHandler;
+
+  /// Completes once the downloaded-content snapshot Android Auto browses
+  /// offline has been loaded; the browse tree waits for it so the very first
+  /// offline request is already filtered.
+  Future<void> _offlineReady = Future.value();
+
+  /// Real `_queue` index of each item published to the media session. Offline
+  /// the published queue hides unplayable items, so a position the car sends
+  /// back must be mapped through this list.
+  List<int> _publishedQueueIndexes = [];
 
   List<JellyfinTrack> _queue = [];
   int _currentIndex = 0;
@@ -61,6 +77,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   /// True while the audio source is being rearranged; index changes reported
   /// by the player during that window are transient and must be ignored.
   bool _reordering = false;
+
+  /// Where the queue being loaded starts. Until the player reports this
+  /// index, the ones it reports still belong to the previous queue.
+  int? _pendingIndex;
+
+  /// Counts the queues picked, so that loading one can tell it was replaced.
+  int _queuePicks = 0;
 
   // Playback settings (persisted; see [setGaplessEnabled] / [setCrossfadeEnabled]).
   static const _gaplessPrefKey = 'playback_gapless_enabled';
@@ -193,6 +216,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       requestArtDownload: (url, parentId) => _requestArtDownload(url, parentId),
       toContentUri: (path) => _toContentUri(path),
     );
+    _offlineReady = _refreshOfflineSnapshot();
     _setupListeners();
     // Redraw the heart in Android Auto and the notification when a like
     // changes, wherever it was changed.
@@ -233,15 +257,27 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         playbackState.add(playbackState.value.copyWith(
           processingState: AudioProcessingState.error,
         ));
+        // Failed because the server or internet went away: move on.
+        unawaited(_skipIfUnplayable(_currentIndex));
       },
     );
 
     // Keep mediaItem in sync with the currently active track.
     _player.currentIndexStream.listen((index) async {
       if (_reordering) return;
+      if (_pendingIndex != null) {
+        if (index != _pendingIndex) return;
+        _pendingIndex = null;
+      }
       if (index != null && index < _queue.length) {
         final trackId = _queue[index].id;
         if (index == _currentIndex && trackId == _activeTrackId) return;
+        // Server dropped: silently pass over what cannot play. Nothing is
+        // saved or marked for the skipped item.
+        if ((await _skipIfUnplayable(index)).handled) return;
+        if (_reordering || index >= _queue.length || _queue[index].id != trackId) {
+          return;
+        }
         _logTrackChange(index);
         _activeTrackId = trackId;
         _currentIndex = index;
@@ -266,7 +302,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
         // Save state immediately on track change!
         unawaited(_savePlaybackState());
-        unawaited(_savePlaybackPositionImmediately(Duration.zero));
+        unawaited(_savePlaybackPositionImmediately(Duration.zero,
+            podcast: false));
+        _positionGate.begin(trackId);
+        if (trackId.startsWith('podcast_')) {
+          unawaited(_resumePodcast(trackId));
+        }
 
         // If we are reaching the end of the queue, proactively queue smart continue tracks
         if (_queue.isNotEmpty && index >= _queue.length - 1) {
@@ -274,6 +315,37 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         }
       }
     });
+
+    // An episode the player moved on from by itself has been heard, even
+    // mid-queue (completed only fires at the end of the whole queue).
+    _player.positionDiscontinuityStream.listen((d) {
+      if (_reordering) return;
+      final guid = finishedEpisodeOnAdvance(
+        autoAdvanced: d.reason == PositionDiscontinuityReason.autoAdvance,
+        previousIndex: d.previousEvent.currentIndex,
+        currentIndex: d.event.currentIndex,
+        queue: _queue,
+      );
+      if (guid == null) return;
+      // Stop late position saves for it, unless the next item already took
+      // over the gate.
+      if (_activeTrackId == 'podcast_$guid') _positionGate.invalidate();
+      unawaited(PodcastService().markFinished(guid));
+      unawaited(PodcastPositions.clear(guid));
+    });
+
+    // Connectivity changes can make items unplayable (podcasts follow the
+    // internet, music follows the server). The current item keeps playing
+    // what it has buffered: it is only skipped at the next transition, on
+    // play(), or if the player fails on it.
+    final monitor = ConnectivityMonitor.instance;
+    void reevaluate() => unawaited(_onPlayabilityChanged());
+
+    monitor?.serverReachable.addListener(reevaluate);
+    monitor?.internetAvailable.addListener(reevaluate);
+    // A download finishing or being removed changes what Android Auto lists.
+    DownloadRegistry.instance.revision
+        .addListener(() => unawaited(_onPlayabilityChanged()));
 
     // Re-emit playback state whenever the player state changes (play/pause/
     // buffering transitions).
@@ -295,7 +367,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           if (currentTrack.id.startsWith('podcast_')) {
             final guid = currentTrack.id.substring('podcast_'.length);
             final podcastService = PodcastService();
-            unawaited(podcastService.markAsListened(guid, true));
+            _positionGate.invalidate();
+            unawaited(podcastService.markFinished(guid));
+            unawaited(PodcastPositions.clear(guid));
           } else if (!_currentTrackCountedAsListen) {
             _currentTrackCountedAsListen = true;
             unawaited(_playlistService.recordPlay(currentTrack.jellyfinId));
@@ -455,18 +529,38 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     _currentSourceTitle = fromTitle ?? track.title;
 
     // Publish the updated queue to audio_service.
-    this.queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     mediaItem.add(_trackToMediaItem(track));
 
     // Save state immediately
     unawaited(_savePlaybackState());
     unawaited(_savePlaybackPositionImmediately(Duration.zero));
 
-    final sources = _queue.map(_buildAudioSource).toList();
-    final concatenating = ConcatenatingAudioSource(children: sources);
-    await _cancelCrossfade();
-    await _player.setShuffleModeEnabled(false);
-    await _player.setAudioSource(concatenating, initialIndex: _currentIndex);
+    await _loadAndPlayQueue();
+  }
+
+  /// Loads [_queue] into the player and plays it from [_currentIndex].
+  Future<void> _loadAndPlayQueue() async {
+    final pick = ++_queuePicks;
+    _pendingIndex = _currentIndex;
+    _smartContinueFuture = null; // It continues the previous queue.
+    try {
+      await _cancelCrossfade();
+      // A player that is still starting up finishes its first load before it
+      // takes another, however slow the server is. Stopping abandons it.
+      if (_player.processingState == ProcessingState.loading) {
+        await _player.stop();
+      }
+      await _player.setShuffleModeEnabled(false);
+      if (pick != _queuePicks) return; // Something else was picked meanwhile.
+      await _player.setAudioSource(
+        ConcatenatingAudioSource(
+            children: _queue.map(_buildAudioSource).toList()),
+        initialIndex: _currentIndex,
+      );
+    } finally {
+      if (pick == _queuePicks) _pendingIndex = null;
+    }
     await _player.play();
   }
 
@@ -501,24 +595,15 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     _currentSourceTitle = fromTitle;
 
     // Publish queue to audio_service.
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     mediaItem.add(_trackToMediaItem(_queue[_currentIndex]));
 
     // Save state immediately
     unawaited(_savePlaybackState());
     unawaited(_savePlaybackPositionImmediately(Duration.zero));
 
-    final sources = _queue.map(_buildAudioSource).toList();
-    final concatenating = ConcatenatingAudioSource(children: sources);
-
     final initialIndex = _currentIndex;
-    await _cancelCrossfade();
-    await _player.setShuffleModeEnabled(false);
-    await _player.setAudioSource(
-      concatenating,
-      initialIndex: initialIndex,
-    );
-    await _player.play();
+    await _loadAndPlayQueue();
 
     _prefetchNext(initialIndex);
   }
@@ -527,11 +612,17 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   Stream<Duration> get positionStream => _player.positionStream;
 
   @override
-  Future<void> play() => _player.play();
+  Future<void> play() async {
+    // Parked on something that cannot play: move on instead of streaming it.
+    final r = await _skipIfUnplayable(_currentIndex);
+    if (r.handled && !r.jumped) return;
+    await _player.play();
+  }
 
   @override
   Future<void> pause() async {
     await _cancelCrossfade();
+    unawaited(_savePodcastPosition(_player.position));
     await _player.pause();
   }
 
@@ -540,6 +631,41 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     await _cancelCrossfade();
     await _player.stop();
     await super.stop();
+  }
+
+  /// If the track at [index] cannot play right now, moves on to the next
+  /// playable one (wrapping on repeat-all, or after trying smart continue),
+  /// else pauses. The queue is only ever appended to, never trimmed.
+  /// `handled` is true when [index] was unplayable; `jumped` when playback
+  /// was moved to another track. Jumps go forward, or wrap once to the first
+  /// playable track on repeat-all; the target is always playable, so a jump
+  /// cannot re-trigger itself.
+  Future<({bool handled, bool jumped})> _skipIfUnplayable(int index) async {
+    const none = (handled: false, jumped: false);
+    if (index < 0 || index >= _queue.length) return none;
+    final canPlay = Playability.instance.canPlay;
+    if (canPlay(_queue[index])) return none;
+    var next = nextPlayableIndex(_queue, index + 1, canPlay);
+    if (next == null && _player.loopMode == LoopMode.all) {
+      next = wrapPlayableIndex(_queue, index, canPlay);
+    }
+    if (next == null) {
+      final picks = _queuePicks;
+      final continued = await _handleSmartContinue(autoPlay: false);
+      if (picks != _queuePicks) return (handled: true, jumped: false);
+      if (continued) next = nextPlayableIndex(_queue, index + 1, canPlay);
+    }
+    if (next == null) {
+      await _player.pause();
+      // Show the item we are parked on without touching its saved position.
+      _currentIndex = index;
+      _activeTrackId = _queue[index].id;
+      mediaItem.add(_trackToMediaItem(_queue[index]));
+      _emitPlaybackState();
+      return (handled: true, jumped: false);
+    }
+    await _player.seek(Duration.zero, index: next);
+    return (handled: true, jumped: true);
   }
 
   @override
@@ -577,7 +703,13 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       if (_player.position > const Duration(seconds: 5)) {
         await seek(Duration.zero);
       } else {
-        await _player.seekToPrevious();
+        final prev = previousTarget(_queue, _currentIndex, _player.loopMode,
+            Playability.instance.canPlay);
+        if (prev != null) {
+          await _player.seek(Duration.zero, index: prev);
+        } else {
+          await seek(Duration.zero);
+        }
       }
     }
   }
@@ -591,6 +723,17 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
   @override
   Future<void> skipToQueueItem(int index) async {
+    await _cancelCrossfade();
+    // The published queue hides unplayable items; map back to the real index.
+    final real = index >= 0 && index < _publishedQueueIndexes.length
+        ? _publishedQueueIndexes[index]
+        : index;
+    await skipToRealQueueIndex(real);
+  }
+
+  /// Jumps to an index of the real queue (the in-app queue sheet uses real
+  /// indexes; only media-session entry points use published ones).
+  Future<void> skipToRealQueueIndex(int index) async {
     await _cancelCrossfade();
     await _player.seek(Duration.zero, index: index);
     await _player.play();
@@ -627,6 +770,12 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String parentMediaId, [
     Map<String, dynamic>? options,
   ]) async {
+    await _awaitOfflineReady();
+    if (parentMediaId == kRootHome ||
+        parentMediaId == kRootSmartMixes ||
+        parentMediaId == AudioService.browsableRootId) {
+      _resolveOfflineMixes();
+    }
     // Record last browsed container
     if (parentMediaId.startsWith(kPrefixPlaylist) ||
         parentMediaId.startsWith(kPrefixAlbum) ||
@@ -682,6 +831,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     String query, [
     Map<String, dynamic>? extras,
   ]) async {
+    await _awaitOfflineReady();
     return _autoHandler.searchLocal(query);
   }
 
@@ -692,6 +842,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   static const actionToggleShuffle = 'riffhouse.toggle_shuffle';
   static const actionCycleRepeat = 'riffhouse.cycle_repeat';
   static const actionToggleFavorite = 'riffhouse.toggle_favorite';
+  static const actionSkipEpisode = 'skipEpisode';
 
   /// The repeat button steps through off, repeat all, repeat one.
   static AudioServiceRepeatMode nextRepeatMode(AudioServiceRepeatMode mode) {
@@ -765,6 +916,34 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
             : AudioServiceShuffleMode.all);
       case actionCycleRepeat:
         await setRepeatMode(nextRepeatMode(_repeatMode));
+      case actionSkipEpisode:
+        // Skip without marking listened or deleting the download: it stays
+        // available to finish later, resuming at the saved position.
+        final cur = _activeTrackId;
+        if (cur != null && cur.startsWith('podcast_')) {
+          await _savePodcastPosition(_player.position);
+        }
+        // Stop saves so a late tick cannot overwrite the old episode's
+        // position with the next one.
+        _positionGate.invalidate();
+        await _cancelCrossfade();
+        // A preload may be in flight; let it land before deciding.
+        final inFlight = _smartContinueFuture;
+        if (inFlight != null) await inFlight;
+        bool hasNext() => _player.hasNext && _currentIndex < _queue.length - 1;
+        var action = resolveSkip(hasNext: hasNext());
+        if (action == SkipAction.continueSeries) {
+          final appended = await _handleSmartContinue(autoPlay: true);
+          action = resolveSkip(hasNext: false, continueAppended: appended);
+        }
+        if (action == SkipAction.next) {
+          await _player.seekToNext();
+        } else if (action == SkipAction.stop) {
+          // Nothing to advance to: stay on the (unheard) episode, paused,
+          // with its position already saved.
+          await _player.pause();
+          if (cur != null) _positionGate.markReady(cur);
+        }
       case actionToggleFavorite:
         final track = _likeableTrack;
         if (track != null) {
@@ -834,6 +1013,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   }) async {
     final oldIndex = _currentIndex;
     final audioSource = _player.audioSource;
+    final picks = _queuePicks;
     _reordering = true;
     try {
       if (audioSource is ConcatenatingAudioSource &&
@@ -860,13 +1040,14 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           initialPosition: _player.position,
         );
       }
+      if (picks != _queuePicks) return; // Another queue was picked meanwhile.
       _queue = newQueue;
       _currentIndex = newIndex;
       _activeTrackId = newQueue[newIndex].id;
     } finally {
       _reordering = false;
     }
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
     _prefetchNext(_currentIndex);
   }
 
@@ -1279,15 +1460,21 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  /// The local file to play [track] from, or null to stream it. A downloaded
+  /// podcast episode has a stream URL as well, but its file wins.
+  static String? audioSourcePathFor(
+          JellyfinTrack track, String? Function(String id) cachedPathLookup) =>
+      cachedPathLookup(track.jellyfinId);
+
   /// Returns a standard [AudioSource.uri] for streaming or
   /// an [AudioSource.file] when the track is already fully cached.
   AudioSource _buildAudioSource(JellyfinTrack track) {
-    if (track.streamUrl != null) {
-      return AudioSource.uri(Uri.parse(track.streamUrl!), tag: _trackToMediaItem(track));
-    }
-    final cachedPath = _cacheService.getCachedPathSync(track.jellyfinId);
+    final cachedPath = audioSourcePathFor(track, _cacheService.getCachedPathSync);
     if (cachedPath != null) {
       return AudioSource.file(cachedPath, tag: _trackToMediaItem(track));
+    }
+    if (track.streamUrl != null) {
+      return AudioSource.uri(Uri.parse(track.streamUrl!), tag: _trackToMediaItem(track));
     }
 
     final streamUrl = _playlistService.musicService.getStreamUrl(track.jellyfinId);
@@ -1363,7 +1550,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
 
     try {
       // First try to check the mobile view's CachedNetworkImage cache!
-      final fileInfo = await DefaultCacheManager().getFileFromCache(remoteUrl);
+      final fileInfo = await AppImageCache.manager.getFileFromCache(AppImageCache.keyFor(remoteUrl));
       if (fileInfo != null && await fileInfo.file.exists()) {
         _artCache[remoteUrl] = fileInfo.file.path;
         if (_queue.isNotEmpty &&
@@ -1452,7 +1639,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       updatePosition: _player.position,
       bufferedPosition: _player.bufferedPosition,
       speed: _player.speed,
-      queueIndex: _currentIndex,
+      queueIndex: _publishedQueueIndexes.contains(_currentIndex)
+          ? _publishedQueueIndexes.indexOf(_currentIndex)
+          : null,
       // Carried on every emission; omitting them would reset both to "none".
       shuffleMode: _shuffleEnabled
           ? AudioServiceShuffleMode.all
@@ -1669,12 +1858,16 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     final mixType = kSmartMixes[mediaId]?.mixType;
     if (mixType == null) return [];
 
-    final cached = await getCachedSmartMix(mixType);
-    if (cached != null && cached.isNotEmpty) return cached;
+    final playability = Playability.instance;
+    final cached = await getPlayableCachedSmartMix(mixType, playability);
+    if (cached != null) return cached;
 
     List<JellyfinTrack> libraryTracks;
     if (_allTracksCache.isNotEmpty) {
       libraryTracks = _allTracksCache;
+    } else if (playability.offline) {
+      // The server cannot be asked for the library; use what is downloaded.
+      libraryTracks = await DownloadRegistry.instance.downloadedTracks();
     } else if (_inFlightAllTracksFetch != null) {
       libraryTracks = await _inFlightAllTracksFetch!;
     } else {
@@ -1686,6 +1879,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         _inFlightAllTracksFetch = null;
       }
     }
+    libraryTracks = playability.filter(libraryTracks);
 
     var complete = true;
     final List<JellyfinTrack> mixTracks;
@@ -1697,6 +1891,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
           libraryTracks: libraryTracks,
           podcastService: PodcastService(),
           onIncomplete: () => complete = false,
+          canPlay: playability.canPlay,
+          offline: playability.offline,
+          offlinePlaylistTrackIds: DownloadRegistry.instance.playlistTrackIds,
         );
       case kSmartMixHeavy:
         mixTracks = await _playlistService.getHeavyRotation(libraryTracks: libraryTracks);
@@ -1706,7 +1903,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         mixTracks = [];
     }
 
-    if (complete && mixTracks.isNotEmpty) {
+    if (complete && mixTracks.isNotEmpty && !playability.offline) {
       await cacheSmartMix(mixType, mixTracks);
     }
     return mixTracks;
@@ -1745,7 +1942,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     if (mediaId.startsWith('artist_play_all_')) {
       final artistId = mediaId.substring('artist_play_all_'.length);
       try {
-        final artistTracks = await _playlistService.musicService.getArtistTracks(artistId);
+        final artistTracks = Playability.instance.offline
+            ? _autoHandler.offlineArtistTracks(artistId)
+            : await _playlistService.musicService.getArtistTracks(artistId);
         if (artistTracks.isNotEmpty) {
           unawaited(_recordSelection(artistId, 'artist'));
           final artistName = artistTracks.first.artists.firstOrNull ?? 'Artist';
@@ -1880,6 +2079,88 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     );
   }
 
+  /// Publishes the queue to the media session: only items that can play
+  /// right now (offline, the rest are hidden, not removed).
+  void _publishQueue() {
+    final entries =
+        playableQueueEntries(_queue, Playability.instance.canPlay);
+    _publishedQueueIndexes = [for (final e in entries) e.key];
+    queue.add([for (final e in entries) _trackToMediaItem(e.value)]);
+  }
+
+  /// Reloads what Android Auto browses while offline: the downloaded tracks,
+  /// the stored playlists with a downloaded track, and their id lists.
+  Future<void> _refreshOfflineSnapshot() async {
+    try {
+      final registry = DownloadRegistry.instance;
+      final tracks = await registry.downloadedTracks();
+      final rows = await _playlistService.db.getAllLocalPlaylists();
+      _autoHandler.updateOfflineSnapshot(
+        tracks: tracks,
+        playlists: playlistsFromRegistry(rows, registry.isTrackDownloaded),
+        playlistTrackIds: {
+          for (final r in rows) r.jellyfinId: registry.playlistTrackIds(r.jellyfinId),
+        },
+      );
+    } catch (_) {
+      // Keep the previous snapshot.
+    }
+  }
+
+  /// Connectivity or downloads changed: refresh the snapshot, then re-publish
+  /// the queue and tell Android Auto to re-read every node it has opened.
+  Future<void> _onPlayabilityChanged() async {
+    _failedDownloads.clear(); // Art may load now.
+    // Mixes resolved under the old connectivity are wrong now.
+    _autoHandler.clearSmartMixes();
+    _mixEpoch++;
+    await _refreshOfflineSnapshot();
+    if (_queue.isNotEmpty) {
+      _publishQueue();
+      _emitPlaybackState();
+    }
+    for (final id in _childrenSubjects.keys.toList()) {
+      _notifyChildrenChanged(id);
+    }
+    _resolveOfflineMixes();
+  }
+
+  int _mixEpoch = 0;
+  int _mixesResolvedEpoch = -1;
+
+  /// Offline, resolves every smart mix (once per connectivity state) so the
+  /// car lists only mixes that have something to play.
+  void _resolveOfflineMixes() {
+    if (!Playability.instance.offline || _mixesResolvedEpoch == _mixEpoch) {
+      return;
+    }
+    _mixesResolvedEpoch = _mixEpoch;
+    final epoch = _mixEpoch;
+    unawaited(() async {
+      for (final id in kSmartMixes.keys) {
+        try {
+          final tracks = await _resolveSmartMix(id);
+          if (epoch != _mixEpoch) return;
+          _autoHandler.updateContainer(id, tracks);
+        } catch (_) {
+          if (epoch != _mixEpoch) return;
+          _autoHandler.updateContainer(id, const []);
+        }
+        _notifyChildrenChanged(kRootHome);
+        _notifyChildrenChanged(kRootSmartMixes);
+        _notifyChildrenChanged(id);
+      }
+    }());
+  }
+
+  Future<void> _awaitOfflineReady() async {
+    try {
+      await _offlineReady.timeout(const Duration(seconds: 3));
+    } on TimeoutException {
+      // Serve whatever snapshot exists.
+    }
+  }
+
   void _notifyChildrenChanged(String parentMediaId) {
     final subject = _childrenSubjects[parentMediaId];
     if (subject != null) {
@@ -1899,7 +2180,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     unawaited(() async {
       try {
         // Try to load the file from the mobile view's cache manager first!
-        final fileInfo = await DefaultCacheManager().getFileFromCache(remoteUrl);
+        final fileInfo = await AppImageCache.manager.getFileFromCache(AppImageCache.keyFor(remoteUrl));
         if (fileInfo != null && await fileInfo.file.exists()) {
           _artCache[remoteUrl] = fileInfo.file.path;
           _pendingDownloads.remove(remoteUrl);
@@ -1950,6 +2231,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   DateTime _lastSaveTime = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _savePlaybackState() async {
+    // At launch the player reports in before the saved queue is restored.
+    if (_queue.isEmpty) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final tracksJson = _queue.map((t) => {
@@ -1999,10 +2282,42 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
   }
 
+  /// False from a track change until a podcast's resume seek has settled, so
+  /// the transient position 0 never overwrites a saved resume point.
+  final PodcastPositionGate _positionGate = PodcastPositionGate();
+
+  Future<void> _savePodcastPosition(Duration position) async {
+    final id = _activeTrackId;
+    if (id == null || !id.startsWith('podcast_')) return;
+    if (!_positionGate.allowSave(id, position)) return;
+    try {
+      await PodcastPositions.save(id.substring('podcast_'.length), position);
+    } catch (_) {}
+  }
+
+  Future<void> _resumePodcast(String trackId) async {
+    try {
+      final saved = await PodcastPositions.get(trackId.substring('podcast_'.length));
+      if (_activeTrackId != trackId) return;
+      final durMs = _currentIndex < _queue.length
+          ? _queue[_currentIndex].durationMs
+          : 0;
+      if (saved != null &&
+          shouldResume(saved, Duration(milliseconds: durMs))) {
+        await _player.seek(saved);
+      }
+    } catch (_) {
+    } finally {
+      _positionGate.markReady(trackId);
+    }
+  }
+
   void _savePlaybackPosition(Duration position) async {
+    if (_queue.isEmpty) return; // As in [_savePlaybackState].
     final now = DateTime.now();
     if (now.difference(_lastSaveTime) > const Duration(seconds: 5)) {
       _lastSaveTime = now;
+      unawaited(_savePodcastPosition(position));
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setInt('playback_position_ms', position.inMilliseconds);
@@ -2012,8 +2327,10 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     }
   }
 
-  Future<void> _savePlaybackPositionImmediately(Duration position) async {
+  Future<void> _savePlaybackPositionImmediately(Duration position,
+      {bool podcast = true}) async {
     _lastSaveTime = DateTime.now();
+    if (podcast) unawaited(_savePodcastPosition(position));
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setInt('playback_position_ms', position.inMilliseconds);
@@ -2048,7 +2365,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         );
       }).toList();
 
-      if (tracks.isEmpty) return;
+      // Restoring waits for the server, so something may be playing by now.
+      if (tracks.isEmpty || _queue.isNotEmpty) return;
 
       final index = prefs.getInt('playback_queue_index') ?? 0;
       final positionMs = prefs.getInt('playback_position_ms') ?? 0;
@@ -2060,6 +2378,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       _currentSourceTitle = prefs.getString('playback_source_title');
 
       _queue = List<JellyfinTrack>.from(tracks);
+      final picks = _queuePicks;
       _currentIndex = index;
       _activeTrackId = null;
 
@@ -2086,7 +2405,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       }
 
       // Publish the restored queue and active item to audio_service
-      queue.add(_queue.map(_trackToMediaItem).toList());
+      _publishQueue();
       if (_currentIndex < _queue.length) {
         mediaItem.add(_trackToMediaItem(_queue[_currentIndex]));
         unawaited(_pushArtFromFile(_queue[_currentIndex]));
@@ -2097,6 +2416,8 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       await _player.setLoopMode(loopMode);
       await _player.setShuffleModeEnabled(false);
 
+      if (picks != _queuePicks) return;
+
       // Set audio source but do NOT play
       final sources = tracks.map(_buildAudioSource).toList();
       final concatenating = ConcatenatingAudioSource(children: sources);
@@ -2105,6 +2426,10 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         initialIndex: _currentIndex,
         initialPosition: Duration(milliseconds: positionMs),
       );
+      if (picks != _queuePicks) return;
+      // Becoming the current track saved it as starting from the beginning.
+      await _savePlaybackPositionImmediately(Duration(milliseconds: positionMs),
+          podcast: false);
 
       // Emit initial playbackState (including repeat/shuffle) so UI is updated
       _emitPlaybackState();
@@ -2118,27 +2443,33 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
   // Smart Continue
   // ---------------------------------------------------------------------------
 
-  bool _isSmartContinueLoading = false;
+  Future<bool>? _smartContinueFuture;
 
-  Future<void> _handleSmartContinue({bool autoPlay = false}) async {
-    if (_isSmartContinueLoading) return;
-    if (_queue.isEmpty) return;
+  /// Returns true if tracks were appended. A call during an in-flight
+  /// continue joins it instead of starting another.
+  Future<bool> _handleSmartContinue({bool autoPlay = false}) {
+    final running = _smartContinueFuture;
+    if (running != null) return running;
+    if (_queue.isEmpty) return Future.value(false);
+    final f = _runSmartContinue(autoPlay: autoPlay);
+    _smartContinueFuture = f;
+    return f.whenComplete(() {
+      if (identical(_smartContinueFuture, f)) _smartContinueFuture = null;
+    });
+  }
 
-    _isSmartContinueLoading = true;
+  Future<bool> _runSmartContinue({bool autoPlay = false}) async {
+    final picks = _queuePicks;
     try {
       final currentTrack =
           _queue[_currentIndex < _queue.length ? _currentIndex : _queue.length - 1];
       final isPodcast = currentTrack.id.startsWith('podcast_');
 
-      if (isPodcast) {
-        await _continuePodcast(currentTrack, autoPlay: autoPlay);
-      } else {
-        await _continueMusic(autoPlay: autoPlay);
-      }
+      return isPodcast
+          ? await _continuePodcast(currentTrack, picks, autoPlay: autoPlay)
+          : await _continueMusic(picks, autoPlay: autoPlay);
     } catch (_) {
-      // Ignore error
-    } finally {
-      _isSmartContinueLoading = false;
+      return false;
     }
   }
 
@@ -2163,7 +2494,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
     return _queue;
   }
 
-  Future<void> _continuePodcast(JellyfinTrack currentTrack,
+  Future<bool> _continuePodcast(JellyfinTrack currentTrack, int picks,
       {bool autoPlay = false}) async {
     final podcastService = PodcastService();
     final feedId = currentTrack.albumId.startsWith('podcast_')
@@ -2178,39 +2509,35 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
         break;
       }
     }
-    targetFeed ??= feeds.isNotEmpty ? feeds.first : null;
+    if (targetFeed == null) return false;
 
-    if (targetFeed != null) {
-      final episodes = await podcastService.fetchEpisodes(targetFeed);
-      final queueGuids = _queue
-          .where((t) => t.id.startsWith('podcast_'))
-          .map((t) => t.id.substring('podcast_'.length))
-          .toSet();
+    final episodes = await podcastService.fetchEpisodes(targetFeed);
+    final queueGuids = _queue
+        .where((t) => t.id.startsWith('podcast_'))
+        .map((t) => t.id.substring('podcast_'.length))
+        .toSet();
+    final listened = await podcastService.getListenedEpisodes();
 
-      final listenedSet = await podcastService.getListenedEpisodes();
-
-      PodcastEpisode? nextEpisode;
-      for (final ep in episodes) {
-        if (!queueGuids.contains(ep.guid)) {
-          if (!listenedSet.contains(ep.guid)) {
-            nextEpisode = ep;
-            break;
-          }
-        }
-      }
-
-      nextEpisode ??= episodes.firstWhere(
-        (ep) => !queueGuids.contains(ep.guid),
-        orElse: () => episodes.first,
-      );
-
-      final nextTrack = nextEpisode.toJellyfinTrack();
-      await _appendTracksToQueue([nextTrack], autoPlay: autoPlay);
-    }
+    final next = nextEpisodeInSeries(
+      episodes: episodes,
+      currentGuid: currentTrack.id.substring('podcast_'.length),
+      listened: listened,
+      excludedGuids: queueGuids,
+      canPlay: (ep) => Playability.instance.canPlay(ep.toJellyfinTrack()),
+    );
+    if (next == null) return false;
+    return _appendTracksToQueue([next.toJellyfinTrack()], picks,
+        autoPlay: autoPlay);
   }
 
-  Future<void> _continueMusic({bool autoPlay = false}) async {
-    final libraryTracks = await _getLibraryTracks();
+  Future<bool> _continueMusic(int picks, {bool autoPlay = false}) async {
+    // Offline, only downloads can play: recommending anything else would
+    // append hidden rows that are skipped, re-triggering continue.
+    final libraryTracks = smartContinueCandidates(
+      library: await _getLibraryTracks(),
+      queue: _queue,
+      canPlay: Playability.instance.canPlay,
+    );
     final excludedIds = _queue.map((t) => t.id).toSet();
 
     final newTracks = await _playlistService.getRecommendedTracksForPlaylist(
@@ -2220,15 +2547,17 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       count: 5,
     );
 
-    if (newTracks.isNotEmpty) {
-      await _appendTracksToQueue(newTracks, autoPlay: autoPlay);
-    }
+    if (newTracks.isEmpty) return false;
+    return _appendTracksToQueue(newTracks, picks, autoPlay: autoPlay);
   }
 
-  Future<void> _appendTracksToQueue(List<JellyfinTrack> newTracks,
+  /// Returns false, leaving the queue alone, if another queue was picked
+  /// since [picks] while the songs to append were being looked up.
+  Future<bool> _appendTracksToQueue(List<JellyfinTrack> newTracks, int picks,
       {bool autoPlay = false}) async {
+    if (picks != _queuePicks) return false;
     _queue.addAll(newTracks);
-    queue.add(_queue.map(_trackToMediaItem).toList());
+    _publishQueue();
 
     final audioSource = _player.audioSource;
     final newSources = newTracks.map(_buildAudioSource).toList();
@@ -2245,6 +2574,7 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       );
     }
 
+    if (picks != _queuePicks) return false;
     if (autoPlay) {
       final targetIndex = _currentIndex + 1 < _queue.length
           ? _currentIndex + 1
@@ -2262,7 +2592,9 @@ class JellyfinAudioHandler extends BaseAudioHandler with QueueHandler {
       }
 
       await _player.seek(Duration.zero, index: targetIndex);
+      if (picks != _queuePicks) return false;
       await _player.play();
     }
+    return true;
   }
 }

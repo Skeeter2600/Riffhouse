@@ -87,8 +87,9 @@ void main() {
 
       expect(emby.getStreamUrl('t1'),
           'http://media:8096/emby/Audio/t1/stream?static=true&api_key=tok');
+      // Jellyfin 10.11+ ignores the legacy `api_key` parameter by default.
       expect(jellyfin.getStreamUrl('t1'),
-          'http://media:8096/Audio/t1/stream?static=true&api_key=tok');
+          'http://media:8096/Audio/t1/stream?static=true&ApiKey=tok');
       expect(emby.artworkUrl('a1', imageTag: 'x'),
           'http://media:8096/emby/Items/a1/Images/Primary?api_key=tok&tag=x');
       // Unchanged from before other servers existed, so cached artwork
@@ -97,6 +98,29 @@ void main() {
           'http://media:8096/Items/a1/Images/Primary?tag=x&api_key=tok');
       expect(jellyfin.getAlbumArtUrl('a1'),
           'http://media:8096/Items/a1/Images/Primary?api_key=tok');
+    });
+
+    test('Jellyfin sends the standard Authorization header; Emby the legacy one',
+        () async {
+      Future<Map<String, dynamic>> headersFor(ServerType type) async {
+        final server = _FakeServer((_) => {});
+        final service = JellyfinService(
+          type: type,
+          serverUrl: 'http://media',
+          accessToken: 'tok',
+          userId: 'u1',
+          httpClientAdapter: server,
+        );
+        await service.markPlayed('t1', DateTime.utc(2026));
+        return server.requests.single.headers;
+      }
+
+      final jellyfin = await headersFor(ServerType.jellyfin);
+      expect(jellyfin['Authorization'], contains('Token="tok"'));
+      expect(jellyfin.containsKey('X-Emby-Authorization'), isFalse);
+
+      final emby = await headersFor(ServerType.emby);
+      expect(emby['X-Emby-Authorization'], contains('Token="tok"'));
     });
 
     test('reports plays with the date format each server expects', () async {

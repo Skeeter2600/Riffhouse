@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../models/jellyfin_models.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/playlist_recommendations_widget.dart';
 
@@ -19,6 +20,9 @@ class PlaylistSmartAddScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final playlistsAsync = ref.watch(playlistsProvider);
     final tracksAsync = ref.watch(playlistTracksProvider(playlistId));
+    // Recommendations draw on the whole library and stream previews.
+    final offline =
+        ref.watch(offlineStatusProvider.select((s) => s.offline));
 
     final playlist = playlistsAsync.valueOrNull?.firstWhere(
       (p) => p.id == playlistId,
@@ -62,7 +66,19 @@ class PlaylistSmartAddScreen extends ConsumerWidget {
         ),
       ),
       body: SafeArea(
-        child: tracksAsync.when(
+        child: offline
+            ? const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Smart Add needs your server. It comes back when you '
+                    'are online again.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                ),
+              )
+            : tracksAsync.when(
           loading: () => const Center(
             child: CircularProgressIndicator(color: AppColors.primary),
           ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import '../database/app_database.dart';
 import '../utils/app_paths.dart';
@@ -263,17 +264,24 @@ class CacheService {
   // Deletion
   // ---------------------------------------------------------------------------
 
+  /// Deletes one file; a seam for tests.
+  @visibleForTesting
+  Future<void> deleteFile(File file) => file.delete();
+
   /// Deletes the cached file and its database record for [jellyfinId].
   Future<void> deleteCachedTrack(String jellyfinId) async {
-    final path = _cacheRegistry.remove(jellyfinId);
+    final path = _cacheRegistry[jellyfinId];
     final targetPath = path ?? (await db.getCachedTrack(jellyfinId))?.localPath;
 
+    // The file goes first: if it cannot be deleted (still open) this throws
+    // with the track still registered, rather than half-forgotten.
     if (targetPath != null) {
       final file = File(targetPath);
       if (await file.exists()) {
-        await file.delete();
+        await deleteFile(file);
       }
     }
+    _cacheRegistry.remove(jellyfinId);
 
     // A half-finished download of the same track goes too.
     try {

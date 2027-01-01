@@ -10,6 +10,8 @@ class _NewForYouSection extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    // Server-only row: hidden while the server is unreachable.
+    if (ref.watch(offlineStatusProvider).offline) return const SizedBox.shrink();
     final newAlbumsAsync = ref.watch(newAlbumsProvider);
     final service = ref.watch(musicServiceProvider);
 
@@ -137,6 +139,8 @@ class _NewForYouSection extends ConsumerWidget {
                                   if (imageUrl != null)
                                     CachedNetworkImage(
                                       imageUrl: imageUrl,
+                                      cacheManager: AppImageCache.manager,
+                                      cacheKey: AppImageCache.keyFor(imageUrl),
                                       fit: BoxFit.cover,
                                       placeholder: (_, __) => _albumPlaceholder(),
                                       errorWidget: (_, __, ___) => _albumPlaceholder(),

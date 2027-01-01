@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../database/app_database.dart';
 import '../models/jellyfin_models.dart';
+import '../offline/pending_change_sync.dart';
 import '../utils/log.dart';
 import 'music_service.dart';
 
@@ -21,11 +25,15 @@ class FavoritesStore {
   static final Set<String> _ids = {};
   static String? _owner;
 
+  /// Where likes made offline are queued; set by `main()`. Without it likes
+  /// always go straight to the server.
+  static AppDatabase? pendingDb;
+
+  /// Whether the server is unreachable; set by `main()`.
+  static bool Function() isOffline = () => false;
+
   /// Changes whenever a like is added, removed or re-read from the server.
   static final ValueNotifier<int> revision = ValueNotifier(0);
-
-  static String _ownerOf(MusicService service) => '${service.type.id}|'
-      '${MusicService.normalizeUrl(service.serverUrl)}|${service.userId}';
 
   static bool isFavorite(String trackId) => _ids.contains(trackId);
 
@@ -54,7 +62,9 @@ class FavoritesStore {
   /// account are not used.
   static Future<void> load(MusicService? service) async {
     _ids.clear();
-    _owner = (service == null || !service.isSignedIn) ? null : _ownerOf(service);
+    _owner = (service == null || !service.isSignedIn)
+        ? null
+        : MusicService.ownerOf(service);
     if (_owner != null) {
       try {
         final prefs = await SharedPreferences.getInstance();
@@ -69,11 +79,18 @@ class FavoritesStore {
   }
 
   /// Replaces the local copy with what the server has. Does nothing if the
-  /// server cannot be reached.
+  /// server cannot be reached, or while likes made offline are still waiting
+  /// to be sent (they are sent first).
   static Future<void> sync(MusicService service) async {
     if (!service.isSignedIn) return;
-    final owner = _ownerOf(service);
+    final owner = MusicService.ownerOf(service);
     if (_owner != owner) await load(service);
+
+    final db = pendingDb;
+    if (db != null && await PendingChangeSync.hasPendingFavorites(db, owner)) {
+      await PendingChangeSync.flush(service, db);
+      if (await PendingChangeSync.hasPendingFavorites(db, owner)) return;
+    }
 
     final remote = await service.getFavoriteTrackIds();
     if (remote == null || _owner != owner) return;
@@ -87,13 +104,16 @@ class FavoritesStore {
 
   /// Likes or unlikes [trackId]. The change shows at once and is undone if
   /// the server does not accept it. Returns whether it was saved.
+  ///
+  /// While the server is unreachable (or earlier offline likes still wait)
+  /// the change is kept on the device and queued for the server.
   static Future<bool> setFavorite(
     MusicService service,
     String trackId,
     bool favorite,
   ) async {
     if (!service.isSignedIn) return false;
-    final owner = _ownerOf(service);
+    final owner = MusicService.ownerOf(service);
     if (_owner != owner) await load(service);
     if (_ids.contains(trackId) == favorite) return true;
 
@@ -103,6 +123,18 @@ class FavoritesStore {
     }
 
     apply(favorite);
+    final db = pendingDb;
+    if (db != null) {
+      final offline = isOffline();
+      if (offline || await PendingChangeSync.hasPendingFavorites(db, owner)) {
+        await db.addPendingChange(PendingChangeSync.favorite,
+            {'trackId': trackId, 'value': favorite},
+            owner: owner);
+        await _persist();
+        if (!offline) unawaited(PendingChangeSync.flush(service, db));
+        return true;
+      }
+    }
     final saved = await service.setFavorite(trackId, favorite);
     if (_owner != owner) return saved;
     if (!saved) {

@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../audio/queue_notifier.dart';
+import '../providers/auth_provider.dart';
 import '../theme/app_theme.dart';
 import 'art_placeholder.dart';
 
@@ -24,8 +26,22 @@ class MiniPlayer extends ConsumerWidget {
             .clamp(0.0, 1.0)
         : 0.0;
 
-    // Use artUrl from the mediaItem stream (includes api_key for Jellyfin auth)
-    final artUrl = queueState.currentArtUrl;
+    // Built from the track like the full player does. The mediaItem's artUri
+    // turns into a content:// file link (for Android Auto) that
+    // CachedNetworkImage cannot load, which left the art blank.
+    final service = ref.watch(musicServiceProvider);
+    final String? artUrl;
+    if (track.id.startsWith('podcast_')) {
+      artUrl = track.imageTag;
+    } else if (service != null &&
+        track.imageTag != null &&
+        track.imageTag!.isNotEmpty) {
+      artUrl = service.getImageUrl(track.id, track.imageTag!);
+    } else if (service != null && track.albumId.isNotEmpty) {
+      artUrl = service.getAlbumArtUrl(track.albumId);
+    } else {
+      artUrl = null;
+    }
 
     return GestureDetector(
       onTap: () => context.push('/player'),
@@ -137,6 +153,8 @@ class MiniPlayer extends ConsumerWidget {
     if (url != null && url.isNotEmpty) {
       return CachedNetworkImage(
         imageUrl: url,
+        cacheManager: AppImageCache.manager,
+        cacheKey: AppImageCache.keyFor(url),
         fit: BoxFit.cover,
         placeholder: (_, __) => const ArtPlaceholder(size: 20),
         errorWidget: (_, __, ___) => const ArtPlaceholder(size: 20),

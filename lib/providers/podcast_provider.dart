@@ -5,6 +5,7 @@ import '../services/podcast_service.dart';
 
 import 'auth_provider.dart';
 import 'library_provider.dart';
+import 'offline_provider.dart';
 
 final podcastServiceProvider = Provider<PodcastService>((ref) {
   return PodcastService();
@@ -66,14 +67,24 @@ final subscribedFeedsProvider =
 
 final podcastFeedsProvider = subscribedFeedsProvider;
 
+/// Episode lists depend on the internet (no internet: downloaded episodes
+/// only), and then on which episodes are downloaded.
+void _watchPodcastAvailability(Ref ref) {
+  final internet =
+      ref.watch(offlineStatusProvider.select((s) => s.internetAvailable));
+  if (!internet) ref.watch(podcastDownloadRevisionProvider);
+}
+
 final podcastEpisodesProvider =
     FutureProvider.family<List<PodcastEpisode>, PodcastFeed>((ref, feed) async {
   final service = ref.watch(podcastServiceProvider);
+  _watchPodcastAvailability(ref);
   return service.fetchEpisodes(feed);
 });
 
 final recentEpisodesProvider = FutureProvider<List<PodcastEpisode>>((ref) async {
   final service = ref.watch(podcastServiceProvider);
+  _watchPodcastAvailability(ref);
   return service.fetchRecentEpisodesAcrossAllFeeds();
 });
 

@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
@@ -370,6 +371,8 @@ class _PlaylistRecommendationsWidgetState
                     if (imageUrl != null)
                       CachedNetworkImage(
                         imageUrl: imageUrl,
+                        cacheManager: AppImageCache.manager,
+                        cacheKey: AppImageCache.keyFor(imageUrl),
                         fit: BoxFit.cover,
                         placeholder: (_, __) => Container(
                           color: AppColors.surfaceVariant,
@@ -580,6 +583,8 @@ class _PlaylistRecommendationsWidgetState
                             child: imageUrl != null
                                 ? CachedNetworkImage(
                                     imageUrl: imageUrl,
+                                    cacheManager: AppImageCache.manager,
+                                    cacheKey: AppImageCache.keyFor(imageUrl),
                                     fit: BoxFit.cover,
                                     placeholder: (_, __) => Container(
                                       color: AppColors.surfaceVariant,

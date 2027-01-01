@@ -1,5 +1,7 @@
 import 'dart:math';
 
+import 'package:just_audio/just_audio.dart' show LoopMode;
+
 import '../models/jellyfin_models.dart';
 
 /// Pure queue-ordering helpers used by the audio handler's shuffle support.
@@ -59,4 +61,82 @@ List<JellyfinTrack> shuffleUpcoming(
     return (queue: List<JellyfinTrack>.from(queue), currentIndex: currentIndex);
   }
   return (queue: restored, currentIndex: newIndex);
+}
+
+/// First index >= [from] whose track [canPlay], or null if none.
+int? nextPlayableIndex(
+  List<JellyfinTrack> queue,
+  int from,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = max(from, 0); i < queue.length; i++) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
+
+/// The queue entries to show, as (real queue index, track). Unplayable
+/// tracks are hidden, not removed, so the indices stay valid for taps.
+List<MapEntry<int, JellyfinTrack>> playableQueueEntries(
+  List<JellyfinTrack> queue,
+  bool Function(JellyfinTrack) canPlay,
+) =>
+    [
+      for (var i = 0; i < queue.length; i++)
+        if (canPlay(queue[i])) MapEntry(i, queue[i]),
+    ];
+
+/// Last index <= [from] whose track [canPlay], or null if none.
+int? previousPlayableIndex(
+  List<JellyfinTrack> queue,
+  int from,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = min(from, queue.length - 1); i >= 0; i--) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
+
+/// First playable index before [before] (used to wrap round on repeat-all).
+int? wrapPlayableIndex(
+  List<JellyfinTrack> queue,
+  int before,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  for (var i = 0; i < min(before, queue.length); i++) {
+    if (canPlay(queue[i])) return i;
+  }
+  return null;
+}
+
+/// Where "previous" should seek (after the restart-if-past-5s rule), or null
+/// to restart the current track. Mirrors just_audio: repeat-one restarts,
+/// repeat-all wraps from the start to the last playable track.
+int? previousTarget(
+  List<JellyfinTrack> queue,
+  int current,
+  LoopMode loopMode,
+  bool Function(JellyfinTrack) canPlay,
+) {
+  if (loopMode == LoopMode.one) return null;
+  final prev = previousPlayableIndex(queue, current - 1, canPlay);
+  if (prev != null || loopMode != LoopMode.all) return prev;
+  final last = previousPlayableIndex(queue, queue.length - 1, canPlay);
+  return last == current ? null : last;
+}
+
+/// Library tracks smart continue may recommend from: playable right now
+/// (offline, only downloads) and not already in [queue]. Recommending
+/// anything else would append rows that are hidden and skipped.
+List<JellyfinTrack> smartContinueCandidates({
+  required List<JellyfinTrack> library,
+  required List<JellyfinTrack> queue,
+  required bool Function(JellyfinTrack) canPlay,
+}) {
+  final queued = {for (final t in queue) t.id};
+  return [
+    for (final t in library)
+      if (!queued.contains(t.id) && canPlay(t)) t,
+  ];
 }

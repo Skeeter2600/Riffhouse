@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import '../offline/app_image_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -8,6 +9,7 @@ import '../models/jellyfin_models.dart';
 import '../providers/auth_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/library_provider.dart';
+import '../providers/offline_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import 'package:image_picker/image_picker.dart';
@@ -82,6 +84,8 @@ class PlaylistDetailScreen extends ConsumerWidget {
                       child: imageUrl != null
                         ? CachedNetworkImage(
                             imageUrl: imageUrl,
+                            cacheManager: AppImageCache.manager,
+                            cacheKey: AppImageCache.keyFor(imageUrl),
                             fit: BoxFit.cover,
                             errorWidget: (_, __, ___) =>
                                 Container(color: AppColors.card),
@@ -346,7 +350,7 @@ class PlaylistDetailScreen extends ConsumerWidget {
                             if (enable) {
                               await ref
                                   .read(downloadProvider.notifier)
-                                  .downloadPlaylist(playlist.id, tracks);
+                                  .downloadPlaylist(playlist.id, playlist.name, tracks);
                               if (context.mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -361,7 +365,9 @@ class PlaylistDetailScreen extends ConsumerWidget {
                           },
                   ),
 
-                  // Smart Add
+                  // Smart Add (recommendations need the server)
+                  if (!sheetRef.watch(
+                      offlineStatusProvider.select((s) => s.offline)))
                   ListTile(
                     leading: const Icon(Icons.auto_awesome_rounded, color: AppColors.primaryLight),
                     title: const Text('Smart Add Recommendations',
@@ -572,6 +578,8 @@ class _TrackItem extends ConsumerWidget {
           child: imageUrl != null
               ? CachedNetworkImage(
                   imageUrl: imageUrl,
+                  cacheManager: AppImageCache.manager,
+                  cacheKey: AppImageCache.keyFor(imageUrl),
                   fit: BoxFit.cover,
                   errorWidget: (_, __, ___) => const ArtPlaceholder(),
                 )
@@ -723,6 +731,11 @@ class _TrackItem extends ConsumerWidget {
                 Navigator.pop(ctx);
                 final playlistService = ref.read(playlistServiceProvider);
                 final success = await playlistService.removeTrackFromPlaylist(playlistId, track.id);
+                if (success) {
+                  await ref
+                      .read(downloadProvider.notifier)
+                      .onTrackRemovedFromPlaylist(playlistId, track.id);
+                }
                 if (!context.mounted) return;
                 if (success) {
                   ref.invalidate(playlistTracksProvider(playlistId));
@@ -856,6 +869,8 @@ class _PlaylistSearchAndAddSectionState
                       child: imageUrl != null
                           ? CachedNetworkImage(
                               imageUrl: imageUrl,
+                              cacheManager: AppImageCache.manager,
+                              cacheKey: AppImageCache.keyFor(imageUrl),
                               fit: BoxFit.cover,
                               errorWidget: (_, __, ___) => const ArtPlaceholder(size: 20),
                               placeholder: (_, __) => const ArtPlaceholder(size: 20),
@@ -891,6 +906,10 @@ class _PlaylistSearchAndAddSectionState
                             if (success) {
                               ref.invalidate(playlistsProvider);
                               ref.invalidate(playlistTracksProvider(widget.playlistId));
+                              // Downloads the track if the playlist is downloaded.
+                              await ref
+                                  .read(downloadProvider.notifier)
+                                  .onTrackAddedToPlaylist(widget.playlistId, track);
                             }
                           },
                   ),

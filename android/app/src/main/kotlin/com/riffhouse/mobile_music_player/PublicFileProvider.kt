@@ -75,7 +75,7 @@ class PublicFileProvider : ContentProvider() {
     private companion object {
         const val CACHE_PREFIX = "/cache/"
 
-        // Folder used by flutter_cache_manager's default cache.
-        const val IMAGE_CACHE_DIR = "libCachedImageData"
+        // Must be AppImageCache.folder (lib/offline/app_image_cache.dart).
+        const val IMAGE_CACHE_DIR = "riffhouseImages"
     }
 }
