@@ -19,6 +19,7 @@ import 'package:riffhouse/providers/offline_provider.dart';
 import 'package:riffhouse/providers/podcast_download_provider.dart';
 import 'package:riffhouse/providers/podcast_provider.dart';
 import 'package:riffhouse/providers/update_provider.dart';
+import 'package:riffhouse/router/app_router.dart';
 import 'package:riffhouse/screens/downloads_screen.dart';
 import 'package:riffhouse/screens/library_screen.dart';
 import 'package:riffhouse/screens/login_screen.dart';
@@ -26,6 +27,7 @@ import 'package:riffhouse/screens/playlists_screen.dart';
 import 'package:riffhouse/screens/podcasts_screen.dart';
 import 'package:riffhouse/screens/settings_screen.dart';
 import 'package:riffhouse/services/cache_service.dart';
+import 'package:riffhouse/services/jellyfin_service.dart';
 import 'package:riffhouse/services/podcast_service.dart';
 import 'package:riffhouse/services/update_service.dart';
 
@@ -119,10 +121,39 @@ class _Tracks extends TracksNotifier {
   Future<List<JellyfinTrack>> build() async => [];
 }
 
+/// A server that knows one artist, whatever is searched for.
+class _ArtistSearch extends Fake implements MusicService {
+  @override
+  ServerType get type => ServerType.jellyfin;
+  @override
+  String get serverUrl => 'http://s';
+  @override
+  String get userId => 'u';
+  @override
+  Future<List<JellyfinTrack>> searchTracks(String query, {int limit = 50}) async =>
+      [];
+  @override
+  Future<List<JellyfinAlbum>> searchAlbums(String query, {int limit = 20}) async =>
+      [];
+  @override
+  Future<List<JellyfinArtist>> searchArtists(String query,
+          {int limit = 10}) async =>
+      const [JellyfinArtist(id: 'a', name: 'I Set The Sea On Fire')];
+}
+
+class _SignedIn extends StateNotifier<JellyfinUser?> implements AuthNotifier {
+  _SignedIn()
+      : super(const JellyfinUser(
+            id: 'u', name: 'u', accessToken: 't', isAdmin: false));
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 const _landscape = Size(2400, 1080);
 const _dpr = 2.625;
 
-Future<void> _pump(WidgetTester tester, Widget screen, Size size,
+/// Shows [screen], or the whole app if it is null.
+Future<void> _pump(WidgetTester tester, Widget? screen, Size size,
     {List<Override> extra = const []}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = _dpr;
@@ -138,10 +169,14 @@ Future<void> _pump(WidgetTester tester, Widget screen, Size size,
       queueNotifierProvider.overrideWith((ref) => _Queue()),
       ...extra,
     ],
-    child: MaterialApp.router(
-      routerConfig: GoRouter(
-          routes: [GoRoute(path: '/', builder: (_, __) => screen)]),
-    ),
+    child: screen == null
+        ? Consumer(
+            builder: (_, ref, __) =>
+                MaterialApp.router(routerConfig: ref.watch(routerProvider)))
+        : MaterialApp.router(
+            routerConfig: GoRouter(
+                routes: [GoRoute(path: '/', builder: (_, __) => screen)]),
+          ),
   ));
   for (var i = 0; i < 5; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -187,6 +222,28 @@ void main() {
           (ref) async => NewForYouData(albums: albums, isFallback: false)),
     ]);
     await _expectScrollsTo(tester, find.text('Album 11'));
+  });
+
+  testWidgets('an artist found by search offers their radio while typing', (tester) async {
+    await _pump(tester, null, const Size(1080, 2424), extra: [
+      authProvider.overrideWith((ref) => _SignedIn()),
+      androidAutoSyncProvider.overrideWithValue(null),
+      updateProvider.overrideWith((ref) => _Updates()),
+      playlistsProvider.overrideWith(_PlaylistsFake.new),
+      tracksProvider.overrideWith(_Tracks.new),
+      homeAlbumsProvider.overrideWithValue(const AsyncValue.data([])),
+      musicServiceProvider.overrideWithValue(_ArtistSearch()),
+    ]);
+    // The test font is too wide for a heading on the home page.
+    tester.takeException();
+    // With the keyboard open, as it is while typing.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 958);
+    await tester.enterText(find.byType(TextField), 'i set the sea');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
+    expect(find.text('I Set The Sea On Fire'), findsOneWidget);
+    expect(find.byIcon(Icons.radio_rounded).hitTestable(), findsOneWidget);
   });
 
   testWidgets('landscape playlists scrolls to the end', (tester) async {

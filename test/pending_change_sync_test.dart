@@ -239,7 +239,7 @@ void main() {
         .customSelect('PRAGMA user_version')
         .map((r) => r.data.values.first)
         .getSingle();
-    expect(version, 6);
+    expect(version, 7);
 
     // And the plays log.
     expect(await old.getAllPlays(), isEmpty);

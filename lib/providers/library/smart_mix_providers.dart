@@ -176,8 +176,22 @@ final recentGenresProvider = FutureProvider<List<String>>((ref) async {
   return playlistService.getRecentlyListenedGenres();
 });
 
+const _artistRadioPrefix = 'artist_radio_';
+
+/// The mix type of an artist's radio. The name is encoded so that it
+/// survives being put in a route however often, whatever is in it ("AC/DC").
+String artistRadioMix(String artist) =>
+    '$_artistRadioPrefix${base64Url.encode(utf8.encode(artist))}';
+
+/// The artist if [mixType] is an artist radio, otherwise null.
+String? artistOfRadio(String mixType) => mixType.startsWith(_artistRadioPrefix)
+    ? utf8.decode(
+        base64Url.decode(mixType.substring(_artistRadioPrefix.length)))
+    : null;
+
 /// Provider that resolves the tracks for a given smart mix type
-/// ('daily', 'heavy', 'undiscovered', 'daily_drive').
+/// ('daily', 'heavy', 'undiscovered', 'daily_drive', or an
+/// [artistRadioMix]).
 /// Results are persisted to disk and valid until midnight of each day.
 final smartMixTracksProvider =
     FutureProvider.autoDispose.family<List<JellyfinTrack>, String>((ref, mixType) async {
@@ -233,7 +247,11 @@ Future<List<JellyfinTrack>> _generateSmartMix({
   var complete = true;
 
   List<JellyfinTrack> result;
-  if (mixType.startsWith('genre_')) {
+  final radioArtist = artistOfRadio(mixType);
+  if (radioArtist != null) {
+    result = await playlistService.getArtistRadio(
+        artist: radioArtist, libraryTracks: tracks);
+  } else if (mixType.startsWith('genre_')) {
     final genre = Uri.decodeComponent(mixType.substring('genre_'.length));
     result = await playlistService.getSmartMix(
       genreFilter: [genre],
@@ -266,6 +284,11 @@ Future<List<JellyfinTrack>> _generateSmartMix({
     // Never overwrite the online mix with an offline-pool one.
     if (result.isNotEmpty) {
       _offlineMixMemory[mixType] = _CachedMix(result, DateTime.now());
+    }
+  } else if (radioArtist != null) {
+    // In memory only: one saved per artist ever opened would pile up.
+    if (epoch == _mixCacheEpoch) {
+      _mixMemoryCache[mixType] = _CachedMix(result, DateTime.now());
     }
   } else if (complete && result.isNotEmpty && epoch == _mixCacheEpoch) {
     await _persistMix(mixType, result);

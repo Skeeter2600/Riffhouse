@@ -268,15 +268,20 @@ void main() {
   final databases = <AppDatabase>[];
   late _FakePlatform platform;
   late _SlowRecommendations recommendations;
+  late CacheService cache;
 
-  Future<JellyfinAudioHandler> start({bool savedQueue = false}) async {
+  Future<JellyfinAudioHandler> start(
+      {bool savedQueue = false,
+      int savedAtMs = 7000,
+      bool counted = false}) async {
     _loadTime = const Duration(milliseconds: 80);
     SharedPreferences.setMockInitialValues({
       'playback_gapless_enabled': false,
-      if (savedQueue) 'playback_position_ms': 7000,
+      if (savedQueue) 'playback_position_ms': savedAtMs,
+      if (savedQueue) 'playback_counted': counted,
       if (savedQueue)
         'playback_queue_tracks': jsonEncode([
-          for (final t in _songs('old', 3)) {'id': t.id, 'name': t.name},
+          for (final t in _songs('old', 3)) {'id': t.id, 'name': t.name, 'durationMs': t.durationMs},
         ]),
     });
     platform = _FakePlatform();
@@ -287,7 +292,7 @@ void main() {
       await db.saveServerConfig(ServerConfigsCompanion.insert(
           serverUrl: 'http://s', userId: 'u', username: 'u', accessToken: 't'));
     }
-    final cache = CacheService(db);
+    cache = CacheService(db);
     DownloadRegistry.instance = DownloadRegistry(db, cache);
     PodcastDownloadStore.instance = PodcastDownloadStore(db, cache);
     Playability.instance = buildPlayability(
@@ -342,6 +347,7 @@ void main() {
     await wait(600);
     expect(heard(), ['b0']);
     expect(shown.toSet(), {'b0'}, reason: 'position 3 was the old album');
+    expect(cache.queuedIds, {'b0', 'b1', 'b2', 'b3'});
   });
 
   test('switching album while the first is still loading', () async {
@@ -433,6 +439,73 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getInt('playback_position_ms'), saved.inMilliseconds,
         reason: 'reopening the app twice must not lose it either');
+  });
+
+  // Songs here last 24 seconds, so they count as played after 12.
+  Future<List<(String, bool)>> played() async => [
+        for (final p in await databases.last.getAllPlays())
+          (p.jellyfinId, p.skipped),
+      ];
+
+  test('a skip before the mark is no play, one after it is a skipped play',
+      () async {
+    final handler = await start();
+    await wait(200);
+    unawaited(handler.playQueue(_songs('a', 5), 0));
+    await wait(700);
+    await handler.seek(const Duration(seconds: 13));
+    await wait(700);
+    await handler.skipToNext(); // a0: counted, then skipped
+    await wait(700);
+    await handler.skipToNext(); // a1: skipped early
+    await wait(700);
+    await handler.seek(const Duration(seconds: 13)); // a2: counted
+    await wait(700);
+    expect(await played(), [('a0', true), ('a2', false)]);
+    final db = databases.last;
+    expect((await db.getPlaybackRecord('a0'))!.skipCount, 0);
+    expect((await db.getPlaybackRecord('a1'))!.skipCount, 1);
+    expect((await db.getPlaybackRecord('a1'))!.playCount, 0);
+  });
+
+  test('reopening the app does not count a counted song again',
+      () async {
+    // The saved position is a little behind: just short of the mark.
+    final handler =
+        await start(savedQueue: true, savedAtMs: 11700, counted: true);
+    await wait(800);
+    unawaited(handler.play());
+    await wait(1300);
+    expect(heard(), ['old0']);
+    expect(await played(), isEmpty);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('playback_counted'), isTrue,
+        reason: 'nor when reopening it twice');
+  });
+
+  test('a song that had not counted does after reopening the app', () async {
+    final handler = await start(savedQueue: true, savedAtMs: 11700);
+    await wait(800);
+    unawaited(handler.play());
+    await wait(1300);
+    expect(await played(), [('old0', false)]);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool('playback_counted'), isTrue);
+  });
+
+  test('a newly picked song is not credited with the old one\'s position',
+      () async {
+    final handler = await start();
+    await wait(200);
+    unawaited(handler.playQueue(_songs('a', 3), 0));
+    await wait(600);
+    await handler.seek(const Duration(seconds: 13));
+    await wait(500);
+    _loadTime = const Duration(seconds: 1);
+    unawaited(handler.playQueue(_songs('b', 3), 0));
+    await wait(1800);
+    expect(heard(), ['b0']);
+    expect(await played(), [('a0', false)]);
   });
 
   test('a new queue looks up its own next songs', () async {

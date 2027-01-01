@@ -17,6 +17,10 @@ class CacheService {
   /// (the player pre-loading the next song while the user downloads it).
   final Map<String, Future<void>> _inFlight = {};
 
+  /// Tracks in the player's queue. Their files may be open or about to be, so
+  /// clearing out songs cached while streaming leaves them alone.
+  Set<String> queuedIds = const {};
+
   /// Half-finished downloads older than this are thrown away at startup.
   static const _staleDownloadAge = Duration(days: 7);
 

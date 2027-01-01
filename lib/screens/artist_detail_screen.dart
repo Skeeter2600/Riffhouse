@@ -130,6 +130,29 @@ class ArtistDetailScreen extends ConsumerWidget {
                 ),
               ),
 
+              // Radio
+              if (artistTracksAsync.valueOrNull?.isNotEmpty ?? false)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.radio_rounded, color: Colors.white),
+                      label: Text('${artist.name} Radio',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white)),
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: AppColors.card,
+                        side: const BorderSide(color: AppColors.glassBorder, width: 0.5),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: () => context
+                          .push('/smart-mix/${artistRadioMix(artist.name)}'),
+                    ),
+                  ),
+                ),
+
               // Albums header
               SliverToBoxAdapter(
                 child: Padding(

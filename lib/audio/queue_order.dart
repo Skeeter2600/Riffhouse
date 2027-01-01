@@ -98,6 +98,14 @@ int? previousPlayableIndex(
   return null;
 }
 
+/// How far into a song of [length] it counts as played: halfway or 30
+/// seconds, whichever comes first.
+Duration listenMark(Duration length) {
+  const most = Duration(seconds: 30);
+  final half = length ~/ 2;
+  return half < most ? half : most;
+}
+
 /// First playable index before [before] (used to wrap round on repeat-all).
 int? wrapPlayableIndex(
   List<JellyfinTrack> queue,

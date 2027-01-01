@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../models/jellyfin_models.dart';
 import '../models/podcast_episode.dart';
 import '../providers/auth_provider.dart';
+import '../providers/library_provider.dart';
 import '../providers/offline_provider.dart';
 import '../widgets/episode_result_tile.dart';
 import '../theme/app_theme.dart';
@@ -363,7 +364,12 @@ class _ArtistResultTile extends ConsumerWidget {
       title: Text(artist.name,
           style: const TextStyle(
               color: AppColors.textPrimary, fontWeight: FontWeight.w500)),
-      trailing: const Icon(Icons.chevron_right, color: AppColors.textMuted),
+      trailing: IconButton(
+        icon: const Icon(Icons.radio_rounded, color: AppColors.textSecondary),
+        tooltip: '${artist.name} Radio',
+        onPressed: () =>
+            context.push('/smart-mix/${artistRadioMix(artist.name)}'),
+      ),
       onTap: () => context.push('/artist/${artist.id}'),
     );
   }

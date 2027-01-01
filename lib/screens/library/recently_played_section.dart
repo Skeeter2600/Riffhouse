@@ -218,6 +218,9 @@ class _RecentCard extends StatelessWidget {
       case RecentlyPlayedType.track: return Icons.music_note_rounded;
       case RecentlyPlayedType.mix:
         if (item.mixType == 'daily_drive') return Icons.directions_car_rounded;
+        if (artistOfRadio(item.mixType ?? '') != null) {
+          return Icons.radio_rounded;
+        }
         if (item.mixType == 'heavy') return Icons.replay_rounded;
         if (item.mixType == 'undiscovered') return Icons.explore_rounded;
         return Icons.auto_awesome_rounded;

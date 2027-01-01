@@ -105,6 +105,9 @@ class Plays extends Table {
   TextColumn get jellyfinId => text()();
   DateTimeColumn get playedAt => dateTime()();
 
+  /// Played long enough to count, then skipped before the end.
+  BoolColumn get skipped => boolean().withDefault(const Constant(false))();
+
   // The same listen imported twice (old timestamp list, a restored backup)
   // is stored once.
   @override
@@ -131,7 +134,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.executor);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -157,6 +160,14 @@ class AppDatabase extends _$AppDatabase {
           if (from < 6) {
             // A new, empty table; nothing existing is touched.
             await m.createTable(plays);
+          } else if (from < 7) {
+            // Adds a column with a default; existing rows are untouched. It is
+            // already there if an older version was installed over this one.
+            final columns =
+                await customSelect('PRAGMA table_info(plays)').get();
+            if (!columns.any((c) => c.read<String>('name') == 'skipped')) {
+              await m.addColumn(plays, plays.skipped);
+            }
           }
         },
       );
@@ -253,6 +264,21 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> addPlay(String jellyfinId, DateTime playedAt) =>
       addPlays([(jellyfinId, playedAt)]);
+
+  /// Marks logged listens as skipped before the end.
+  Future<void> markPlaysSkipped(Iterable<(String, DateTime)> entries) =>
+      batch((b) {
+        for (final (id, at) in entries) {
+          b.update(plays, const PlaysCompanion(skipped: Value(true)),
+              where: (t) => t.jellyfinId.equals(id) & t.playedAt.equals(at));
+        }
+      });
+
+  Future<Play?> getLastPlay(String jellyfinId) => (select(plays)
+        ..where((t) => t.jellyfinId.equals(jellyfinId))
+        ..orderBy([(t) => OrderingTerm.desc(t.playedAt)])
+        ..limit(1))
+      .getSingleOrNull();
 
   Future<List<Play>> getAllPlays() =>
       (select(plays)..orderBy([(t) => OrderingTerm.asc(t.playedAt)])).get();

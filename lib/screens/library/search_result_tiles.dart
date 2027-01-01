@@ -135,7 +135,12 @@ class _ArtistResultTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
+      trailing: IconButton(
+        icon: const Icon(Icons.radio_rounded, color: AppColors.textSecondary),
+        tooltip: '${artist.name} Radio',
+        onPressed: () =>
+            context.push('/smart-mix/${artistRadioMix(artist.name)}'),
+      ),
       onTap: () => context.push('/artist/${artist.id}'),
     );
   }
